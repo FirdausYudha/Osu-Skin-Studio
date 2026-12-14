@@ -1,3 +1,6 @@
 settings.txt
 ai.xml
 backups/
+# built by tools/build-exe.ps1
+*.exe
+dist/

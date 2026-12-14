@@ -1625,6 +1625,8 @@ function Switch-SkinsFolder {
 try {
     (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
+    $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
+    if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
         'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
