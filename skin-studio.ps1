@@ -21,6 +21,9 @@ public static class Px {
         int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4);
         DwmSetWindowAttribute(h, 35, ref colorref, 4);
     }
+    // own taskbar identity: without it Windows groups the window under powershell.exe and shows PowerShell's icon
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    public static extern int SetCurrentProcessExplicitAppUserModelID(string id);
 }
 '@
 
@@ -2026,6 +2029,7 @@ function Switch-SkinsFolder {
 try {
     (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
+    try { [void][Px]::SetCurrentProcessExplicitAppUserModelID('FirdausYudha.OsuSkinStudio') } catch {}   # must run before the window appears
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
