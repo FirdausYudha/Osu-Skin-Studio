@@ -623,7 +623,7 @@ $xaml = @'
 
   <Grid Grid.Row="1" Margin="0,12,0,0">
    <Grid.ColumnDefinitions>
-    <ColumnDefinition x:Name="LeftCol" Width="250" MinWidth="180" MaxWidth="560"/><ColumnDefinition x:Name="LeftGap" Width="14"/><ColumnDefinition MinWidth="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="330"/>
+    <ColumnDefinition x:Name="LeftCol" Width="250" MinWidth="180" MaxWidth="560"/><ColumnDefinition x:Name="LeftGap" Width="14"/><ColumnDefinition MinWidth="300"/><ColumnDefinition Width="14"/><ColumnDefinition x:Name="RightCol" Width="330" MinWidth="300" MaxWidth="720"/>
    </Grid.ColumnDefinitions>
 
    <!-- left: base skin (drag the gap to resize, Ctrl+B or the menu button to hide) -->
@@ -654,6 +654,10 @@ $xaml = @'
    <!-- middle: tab content -->
    <Grid Grid.Column="2">
     <DockPanel x:Name="ElementsPanel">
+     <Grid DockPanel.Dock="Top" Margin="0,0,0,8" HorizontalAlignment="Left" Width="320" ToolTip="Find any element by name, in every group (Ctrl+F)">
+      <TextBox x:Name="ElemSearch" Tag="Search elements: cursor, hit300, clap..." Padding="30,6,8,6"/>
+      <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7E7590" FontSize="12" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+     </Grid>
      <WrapPanel x:Name="CatPanel" DockPanel.Dock="Top" Margin="0,0,0,6"/>
      <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ElemList"/></ScrollViewer>
     </DockPanel>
@@ -762,7 +766,11 @@ $xaml = @'
     </ScrollViewer>
    </Grid>
 
-   <!-- right: preview and the selected element -->
+   <GridSplitter x:Name="RightSplit" Grid.Column="3" Width="14" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" Background="Transparent"
+                 ToolTip="Drag to resize the preview and selected element panel">
+    <GridSplitter.Template><ControlTemplate TargetType="GridSplitter"><Border Background="Transparent"><Border Width="3" Height="40" CornerRadius="2" Background="#3A3245"/></Border></ControlTemplate></GridSplitter.Template>
+   </GridSplitter>
+   <!-- right: preview and the selected element (drag the gap to resize) -->
    <Border Grid.Column="4" Style="{StaticResource Panel}">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
@@ -1030,7 +1038,23 @@ function Show-Candidates {
 
 function Select-Element($key) { $script:selKey = $key; Show-List; Show-Candidates; Update-Preview }
 
-function Show-List { if ($script:view -eq 'missing') { Show-Missing } else { Show-Category } }
+function Show-List { switch ($script:view) { 'missing' { Show-Missing } 'search' { Show-Search } default { Show-Category } } }
+
+# every element whose name (or group) contains the search text, from all groups
+function Show-Search {
+    $q = $ElemSearch.Text.Trim(); $ql = $q.ToLowerInvariant()
+    $ElemList.Children.Clear()
+    $keys = @(foreach ($g in $CATALOG.Keys) { foreach ($k in $CATALOG[$g]) { if ("$k".ToLowerInvariant().Contains($ql) -or "$g".ToLowerInvariant().Contains($ql)) { $k } } })
+    if (-not $keys.Count) { [void]$ElemList.Children.Add((New-Text "No element matches '$q'. Try part of a name, like cursor, hit or clap." 12 '#A79FB3')); return }
+    [void]$ElemList.Children.Add((New-TileGrid @($keys | Select-Object -Unique)))
+}
+
+# the group the preview should show: the open category, or the one the selected element belongs to (search, Missing parts)
+function Get-ViewGroup {
+    if ($script:view -eq 'cat') { return $script:cat }
+    if ($script:selKey) { foreach ($g in $CATALOG.Keys) { if ($CATALOG[$g] -contains $script:selKey) { return $g } } }
+    'Circles'
+}
 
 # every group's missing elements plus images that only have a standard-size version; rows are clickable to fix them
 function Show-Missing {
@@ -1083,6 +1107,7 @@ function Use-StarterTemplate {
     Invoke-CursorGen; Invoke-CircleGen; Invoke-NumberGen
     Set-Ini 'General' 'Name' 'My Skin'; Update-IniForm
     $NewName.Text = 'My Skin'
+    $script:starterParts = @{}; foreach ($k in $script:over.Keys) { $script:starterParts[$k] = @($script:over[$k].Files) -join '|' }
     $Status.Text = 'Starter template ready: cursor, hit circles and numbers generated. Change colours in Designer and skin.ini, or swap parts from your skins.'
 }
 
@@ -1143,6 +1168,14 @@ function Update-IniForm {
 }
 
 function Set-Base($dir) {
+    # parts the starter template generated belong to it, not to you: drop them when another base is picked
+    # (ones you changed since keep your change)
+    if ($script:starterParts) {
+        foreach ($k in @($script:starterParts.Keys)) {
+            if ($script:over.ContainsKey($k) -and (@($script:over[$k].Files) -join '|') -eq $script:starterParts[$k]) { [void]$script:over.Remove($k) }
+        }
+        $script:starterParts = $null
+    }
     $script:baseDir = $dir
     Read-Ini $dir
     Update-IniForm
@@ -1511,7 +1544,7 @@ function Start-Game {
     if ($script:g) { return }
     Set-GPace $PaceSlider.Value
     Stop-PreviewAnim; $Preview.Children.Clear(); $script:apScale = $null
-    $sk = $script:selKey; $grp = if ($script:view -eq 'cat') { $script:cat } else { 'Circles' }
+    $sk = $script:selKey; $grp = Get-ViewGroup
     $as = Get-GAssets; $img = $as.Img
     $g = @{
         Sw = [Diagnostics.Stopwatch]::StartNew(); Rnd = [Random]::new()
@@ -1790,7 +1823,7 @@ function Update-Preview {
     if ($script:g) { return }   # play mode owns the preview while the mouse is over it
     $Preview.Children.Clear(); $script:apScale = $null
     $sk = $script:selKey
-    $g = if ($script:view -eq 'cat') { $script:cat } else { 'Circles' }
+    $g = Get-ViewGroup
     if ($sk -and -not ($CATALOG[$g] -contains $sk)) { $sk = $null }   # the selection belongs to another group
     switch ($g) {
         'Cursor' { Show-PvCursor 165 100 1.1 -16 -9 }
@@ -2033,7 +2066,7 @@ try {
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -2063,11 +2096,13 @@ try {
         $rb = [Windows.Controls.RadioButton]::new(); $rb.GroupName = 'cat'; $rb.Content = $c; $rb.Tag = $c
         $rb.IsChecked = $c -eq $script:cat
         $rb.Add_Checked({ param($s) $script:cat = $s.Tag; $script:view = 'cat'; Show-List; Update-Preview })
+        $rb.Add_Click({ if ($ElemSearch.Text) { $ElemSearch.Text = '' } })   # a category click ends the search
         [void]$CatPanel.Children.Add($rb)
     }
     $miss = [Windows.Controls.RadioButton]::new(); $miss.GroupName = 'cat'; $miss.Margin = [Windows.Thickness]::new(14, 0, 6, 8)
     $miss.Content = 'Missing parts'; $miss.ToolTip = 'Elements this skin lacks, and images without an HD (@2x) version'
     $miss.Add_Checked({ $script:view = 'missing'; Show-List; Update-Preview })
+    $miss.Add_Click({ if ($ElemSearch.Text) { $ElemSearch.Text = '' } }); $script:missRb = $miss
     [void]$CatPanel.Children.Add($miss)
     # "start fresh" choices: icon, title and a one-line explanation, in the same radio group as the skins
     $starter = $null; $blank = $null
@@ -2128,6 +2163,10 @@ try {
     $PvBox.Add_MouseEnter({ if ($win.IsActive -and -not $script:pvDrag) { Start-Game } })
     $PvBox.Add_MouseLeave({ Stop-Game })
     $SideBtn.Add_Click({ Switch-Sidebar })
+    $ElemSearch.Add_TextChanged({
+            $script:view = if ($ElemSearch.Text.Trim()) { 'search' } elseif ($script:missRb.IsChecked) { 'missing' } else { 'cat' }
+            Show-List; Update-Preview
+        })
     $PaceSlider.Add_ValueChanged({ $v = $PaceSlider.Value; $PaceText.Text = 'AR ' + $v.ToString('0.#', [Globalization.CultureInfo]::InvariantCulture) + $(if ($v -lt 4) { ' slow' } elseif ($v -gt 7) { ' fast' } else { '' }) })
     $PvBox.Add_MouseLeftButtonDown({ param($s, $e) if ($script:g) { Press-Game 'L'; $e.Handled = $true } else { Invoke-PreviewHit } })
     $PvBox.Add_MouseLeftButtonUp({ Release-Game 'L' })
@@ -2154,6 +2193,7 @@ try {
             param($s, $e)
             if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin; return }
             if ($e.Key -eq 'Escape') { Stop-Sound; return }
+            if ($e.Key -eq 'F' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; [void]$ElemSearch.Focus(); $ElemSearch.SelectAll(); return }
             if ($e.Key -eq 'B' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Switch-Sidebar; return }
             # Z / X tap like in game, unless you're typing somewhere
             $typing = [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.TextBox] -or [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.PasswordBox]
