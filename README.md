@@ -19,7 +19,14 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - **None** is a choice for every element: it hides it in game (blank image or silent sound), e.g. no cursor trail, no 300s, no hit lighting, muted clap.
 - Includes the HP bar parts and the key overlay on the right side of the screen (`inputoverlay-key`, `inputoverlay-background`; its text colour is in skin.ini).
 - **Missing parts** lists elements the skin lacks and images without an `@2x` version. Click one to fix it.
-- **Live preview**: hit circle in your combo colour, number, animated approach circle, and cursor with trail. The animation pauses when the window is in the background.
+- **Live preview** that follows what you're editing:
+  - Circles: hit circle in your combo colour, number, animated approach circle, and cursor. Select a slider part to see the slider instead (body in your slider colours, head, ball, follow circle, tick, reverse arrow) with the cursor on the ball.
+  - Cursor: the cursor and trail on their own, bigger.
+  - Interface: HP bar and key overlay as laid out in game, or the selected interface image.
+  - Judgements: 300 / 100 / 50 / miss. Numbers: numbered circles plus score, combo and accuracy.
+  - Mouse wheel or **+ / −** to zoom, right-drag to move, drag the bar under it to make it taller.
+  - The approach circle animation pauses when the window is in the background.
+- Stop a playing sound with the **stop** button, **Esc**, or by clicking its ▶ again.
 
 **AI theme** (optional)
 - Describe a look ("deep ocean at night, neon cyan"). The AI picks combo, cursor, hit circle, number and slider colours, plus hitsounds from one of your skins, then everything is generated.

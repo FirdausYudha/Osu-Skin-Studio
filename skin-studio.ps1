@@ -758,12 +758,23 @@ $xaml = @'
    <Border Grid.Column="4" Style="{StaticResource Panel}">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
-      <TextBlock Text="PREVIEW" Style="{StaticResource Label}"/>
-      <Border CornerRadius="10" Height="190" Margin="0,0,0,16" ClipToBounds="True"
-              ToolTip="Click it (or press Z / X) to hear your hitsound. Hold Ctrl for clap, Shift for finish, Alt for whistle." Cursor="Hand">
+      <DockPanel Margin="0,0,0,8">
+       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+        <Button x:Name="StopSnd" Style="{StaticResource Round}" Width="26" Height="26" Content="&#xE71A;" FontSize="11" ToolTip="Stop the sound (Esc)"/>
+        <Button x:Name="ZoomOut" Style="{StaticResource Round}" Width="26" Height="26" Margin="10,0,0,0" Content="&#xE71F;" FontSize="11" ToolTip="Zoom out (mouse wheel)"/>
+        <Button x:Name="ZoomReset" Style="{StaticResource Ghost}" Padding="6,3" Margin="4,0" FontSize="11" Content="100%" MinWidth="46" ToolTip="Reset zoom and position"/>
+        <Button x:Name="ZoomIn" Style="{StaticResource Round}" Width="26" Height="26" Content="&#xE8A3;" FontSize="11" ToolTip="Zoom in (mouse wheel)"/>
+       </StackPanel>
+       <TextBlock Text="PREVIEW" Style="{StaticResource Label}" Margin="2,0,0,0" VerticalAlignment="Center"/>
+      </DockPanel>
+      <Border x:Name="PvBox" CornerRadius="10" Height="190" ClipToBounds="True" Cursor="Hand"
+              ToolTip="Click (or Z / X) to hear your hitsound: Ctrl clap, Shift finish, Alt whistle. Mouse wheel zooms, right-drag moves, drag the bar below to resize.">
        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#2E2238" Offset="0"/><GradientStop Color="#120F16" Offset="1"/></LinearGradientBrush></Border.Background>
-       <Canvas x:Name="Preview" ClipToBounds="True" Background="Transparent"/>
+       <Canvas x:Name="Preview" RenderOptions.BitmapScalingMode="HighQuality"/>
       </Border>
+      <Thumb x:Name="PvGrip" Height="12" Margin="0,0,0,10" Cursor="SizeNS" ToolTip="Drag to resize the preview">
+       <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent"><Border Width="40" Height="4" CornerRadius="2" Background="#4A4058"/></Border></ControlTemplate></Thumb.Template>
+      </Thumb>
       <TextBlock Text="SELECTED ELEMENT" Style="{StaticResource Label}"/>
       <TextBlock x:Name="SelTitle" Text="Nothing selected" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       <StackPanel Orientation="Horizontal" Margin="0,10,0,12">
@@ -837,7 +848,32 @@ function Play-Sound($file) {
         [IO.File]::Copy($file, $tmp); $script:soundCopies[$file] = $tmp
     }
     $player.Source = [Windows.Media.Core.MediaSource]::CreateFromUri([uri]$tmp)
-    $player.Play()
+    $player.Play(); $script:playing = $file
+}
+
+function Stop-Sound { $player.Pause(); $player.Source = $null; $script:playing = $null }
+
+# a play button plays, or stops the same sound if it's still playing
+function Switch-Sound($file) {
+    if ($script:playing -eq $file -and $player.PlaybackSession.PlaybackState -eq 'Playing') { Stop-Sound } else { Play-Sound $file }
+}
+
+# preview zoom and position: the 300 x 190 scene is centred in the box, then zoomed by pvZoom and moved by pvOx / pvOy
+function Set-PvView {
+    $bx = [math]::Max(0, ($PvBox.ActualWidth - 300) / 2); $by = [math]::Max(0, ($PvBox.ActualHeight - 190) / 2)
+    $z = $script:pvZoom
+    $Preview.RenderTransform = [Windows.Media.MatrixTransform]::new([Windows.Media.Matrix]::new($z, 0, 0, $z, $script:pvOx + $bx * $z, $script:pvOy + $by * $z))
+    $ZoomReset.Content = '{0:0}%' -f ($z * 100)
+}
+
+# zoom by f around a point of the box (the mouse, or the centre for the buttons)
+function Invoke-PvZoom($f, $px = $PvBox.ActualWidth / 2, $py = $PvBox.ActualHeight / 2) {
+    $z = [math]::Min(8, [math]::Max(0.5, $script:pvZoom * $f)); $f = $z / $script:pvZoom
+    $bx = [math]::Max(0, ($PvBox.ActualWidth - 300) / 2); $by = [math]::Max(0, ($PvBox.ActualHeight - 190) / 2)
+    # keep the point under (px, py) in place: screen = z * (scene + base) + offset
+    $script:pvOx = $f * ($script:pvOx + $script:pvZoom * $bx - $px) + $px - $z * $bx
+    $script:pvOy = $f * ($script:pvOy + $script:pvZoom * $by - $py) + $py - $z * $by
+    $script:pvZoom = $z; Set-PvView
 }
 
 # tap the preview (or press Z / X) to hear the current skin's hitsound: Ctrl = clap, Shift = finish, Alt = whistle
@@ -855,7 +891,7 @@ function New-Preview($key, $file, [int]$size) {
         $b = [Windows.Controls.Button]::new(); $b.Style = $win.Resources['Round']
         $b.Content = [string][char]0xE768; $b.Width = $size; $b.Height = $size; $b.Tag = $file
         $b.IsEnabled = [bool]$file; $b.ToolTip = 'Play'
-        $b.Add_Click({ param($s) Play-Sound $s.Tag })
+        $b.Add_Click({ param($s) Switch-Sound $s.Tag })
         return $b
     }
     $box = [Windows.Controls.Border]::new()
@@ -967,7 +1003,7 @@ function Show-Candidates {
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
 
-function Select-Element($key) { $script:selKey = $key; Show-List; Show-Candidates }
+function Select-Element($key) { $script:selKey = $key; Show-List; Show-Candidates; Update-Preview }
 
 function Show-List { if ($script:view -eq 'missing') { Show-Missing } else { Show-Category } }
 
@@ -1203,13 +1239,17 @@ function Get-Tinted($bmp, $color, [double]$strength = 1) {
     [Windows.Media.Imaging.BitmapSource]::Create($src.PixelWidth, $src.PixelHeight, 96, 96, [Windows.Media.PixelFormats]::Bgra32, $null, $px, $stride)
 }
 
-# current image for a key, with the factor that converts its pixels to standard-size pixels (@2x = 0.5)
+# current image for a key, with the factor that converts its pixels to standard-size pixels (@2x = 0.5); falls back to frame 0 of an animation
 function Get-SkinImage($key) {
     $f = @(Get-Current $key) | Select-Object -First 1
+    if (-not $f) { $f = @(Get-Current "$key-0") | Select-Object -First 1 }
     if (-not $f) { return $null }
-    @{ Bmp = (Read-Bitmap $f); Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) }
+    $b = Read-Bitmap $f
+    if ($b.PixelWidth -le 2) { return $null }   # None (blank) parts show nothing
+    @{ Bmp = $b; Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) }
 }
 
+# places an image centred on x, y at k times its standard size
 function Add-PreviewImage($img, $x, $y, $k) {
     $e = [Windows.Controls.Image]::new(); $e.Source = $img.Bmp
     $e.Width = $img.Bmp.PixelWidth * $img.Scale * $k; $e.Height = $img.Bmp.PixelHeight * $img.Scale * $k
@@ -1217,33 +1257,154 @@ function Add-PreviewImage($img, $x, $y, $k) {
     [void]$Preview.Children.Add($e); $e
 }
 
-# redraws the preview from the current elements; the approach circle animates only while the window is active
-function Update-Preview {
-    $Preview.Children.Clear(); $script:apScale = $null
-    $k = 0.75; $cx = 100; $cy = 95               # 0.75: a standard 128px hit circle shows at 96px
+# an R,G,B colour from skin.ini, or the default when it's missing or malformed
+function Get-IniColor($key, $default) {
+    $p = @((Get-Ini $key) -split '\s*,\s*')
+    if ($p.Count -lt 3) { return $default }
+    try { [Windows.Media.Color]::FromRgb([byte]$p[0], [byte]$p[1], [byte]$p[2]) } catch { $default }
+}
+
+function Add-PvText($text, $x, $y, $size = 10, $color = '#7E7590') {
+    $t = New-Text $text $size $color; [Windows.Controls.Canvas]::SetLeft($t, $x); [Windows.Controls.Canvas]::SetTop($t, $y); [void]$Preview.Children.Add($t); $t
+}
+
+# one element scaled to fit a box (never above its standard size); a note when the skin uses osu!'s default
+function Add-PvFit($key, $x, $y, $w, $h, $max = 1) {
+    $i = Get-SkinImage $key
+    if (-not $i) { $t = Add-PvText "$key`nosu! default" ($x - $w / 2 + 4) ($y - 10) 9; $t.TextAlignment = 'Center'; $t.Width = $w - 8; return }
+    $k = [math]::Min($max, [math]::Min($w / ($i.Bmp.PixelWidth * $i.Scale), $h / ($i.Bmp.PixelHeight * $i.Scale)))
+    [void](Add-PreviewImage $i $x $y $k)
+}
+
+function Show-PvCircle($x, $y, $k, $num = 1, [switch]$Approach) {
     $combo = Get-Combo1
     $hc = Get-SkinImage 'hitcircle'
-    if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo; [void](Add-PreviewImage $hc $cx $cy $k) }
-    else {
-        $el = [Windows.Shapes.Ellipse]::new(); $el.Width = 92; $el.Height = 92; $el.Fill = New-Brush $combo
-        $el.Stroke = [Windows.Media.Brushes]::White; $el.StrokeThickness = 6
-        [Windows.Controls.Canvas]::SetLeft($el, $cx - 46); [Windows.Controls.Canvas]::SetTop($el, $cy - 46); [void]$Preview.Children.Add($el)
+    if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo; [void](Add-PreviewImage $hc $x $y $k) }
+    elseif (-not (Get-SkinImage 'default-1')) {   # no circle at all (not instafade): sketch osu!'s default
+        $d = 122 * $k; $el = [Windows.Shapes.Ellipse]::new(); $el.Width = $d; $el.Height = $d; $el.Fill = New-Brush $combo
+        $el.Stroke = [Windows.Media.Brushes]::White; $el.StrokeThickness = 8 * $k
+        [Windows.Controls.Canvas]::SetLeft($el, $x - $d / 2); [Windows.Controls.Canvas]::SetTop($el, $y - $d / 2); [void]$Preview.Children.Add($el)
     }
-    $i = Get-SkinImage 'hitcircleoverlay'; if ($i) { [void](Add-PreviewImage $i $cx $cy $k) }
-    $i = Get-SkinImage 'default-1'; if ($i) { [void](Add-PreviewImage $i $cx $cy ($k * 0.8)) }   # osu! draws hit circle numbers at 0.8 scale
+    $i = Get-SkinImage 'hitcircleoverlay'; if ($i) { [void](Add-PreviewImage $i $x $y $k) }
+    $i = Get-SkinImage "default-$num"; if ($i) { [void](Add-PreviewImage $i $x $y ($k * 0.8)) }   # osu! draws hit circle numbers at 0.8 scale
+    if (-not $Approach) { return }
     $ap = Get-SkinImage 'approachcircle'
     if ($ap) {
         $ap.Bmp = Get-Tinted $ap.Bmp $combo
-        $e = Add-PreviewImage $ap $cx $cy $k
+        $e = Add-PreviewImage $ap $x $y $k
         $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
         $script:apScale = [Windows.Media.ScaleTransform]::new(1.35, 1.35); $e.RenderTransform = $script:apScale   # resting size while paused
         if ($win.IsActive) { Start-PreviewAnim }
     }
+}
+
+# cursor with its trail behind it (dx, dy = where the trail comes from)
+function Show-PvCursor($x, $y, $k, $dx = -11, $dy = -6) {
     $t = Get-SkinImage 'cursortrail'
-    if ($t) { foreach ($j in 4..1) { $e = Add-PreviewImage $t (230 - $j * 11) (132 - $j * 6) $k; $e.Opacity = 1 - $j * 0.2 } }
+    $s = $k / 0.75
+    if ($t) { foreach ($j in 5..1) { $e = Add-PreviewImage $t ($x + $j * $dx * $s) ($y + $j * $dy * $s) $k; $e.Opacity = 1 - $j * 0.16 } }
     $c = Get-SkinImage 'cursor'
-    if ($c) { [void](Add-PreviewImage $c 230 132 $k) }
-    else { $n = New-Text 'cursor: osu! default' 10 '#7E7590'; [Windows.Controls.Canvas]::SetLeft($n, 10); [Windows.Controls.Canvas]::SetTop($n, 8); [void]$Preview.Children.Add($n) }
+    if ($c) { [void](Add-PreviewImage $c $x $y $k) } else { [void](Add-PvText 'cursor: osu! default' 10 8) }
+    $m = Get-SkinImage 'cursormiddle'; if ($m) { [void](Add-PreviewImage $m $x $y $k) }
+}
+
+function Show-PvSlider {
+    $k = 0.55; $x1 = 60; $x2 = 245; $y = 95; $bx = 165
+    $combo = Get-Combo1
+    $border = Get-IniColor 'SliderBorder' ([Windows.Media.Colors]::White)
+    $track = Get-IniColor 'SliderTrackOverride' ([Windows.Media.Color]::FromRgb([byte]($combo.R * 0.55), [byte]($combo.G * 0.55), [byte]($combo.B * 0.55)))
+    foreach ($b in @(@{ C = $border; W = 118 * $k }, @{ C = $track; W = 104 * $k })) {   # body: border, then track (osu! draws these itself)
+        $l = [Windows.Shapes.Line]::new(); $l.X1 = $x1; $l.X2 = $x2; $l.Y1 = $y; $l.Y2 = $y
+        $l.Stroke = New-Brush $b.C; $l.StrokeThickness = $b.W; $l.StrokeStartLineCap = 'Round'; $l.StrokeEndLineCap = 'Round'
+        [void]$Preview.Children.Add($l)
+    }
+    $i = Get-SkinImage 'sliderscorepoint'; if ($i) { [void](Add-PreviewImage $i 205 $y $k) }
+    $i = Get-SkinImage 'reversearrow'; if ($i) { [void](Add-PreviewImage $i $x2 $y $k) }
+    $sc = Get-SkinImage 'sliderstartcircle'
+    if ($sc) {
+        $sc.Bmp = Get-Tinted $sc.Bmp $combo; [void](Add-PreviewImage $sc $x1 $y $k)
+        $i = Get-SkinImage 'sliderstartcircleoverlay'; if ($i) { [void](Add-PreviewImage $i $x1 $y $k) }
+        $i = Get-SkinImage 'default-1'; if ($i) { [void](Add-PreviewImage $i $x1 $y ($k * 0.8)) }
+    } else { Show-PvCircle $x1 $y $k }   # osu! uses the hit circle for the head when there is no sliderstartcircle
+    $i = Get-SkinImage 'sliderb'; if (-not $i) { $i = Get-SkinImage 'sliderb0' }
+    if ($i) { [void](Add-PreviewImage $i $bx $y $k) }
+    $i = Get-SkinImage 'sliderfollowcircle'; if ($i) { [void](Add-PreviewImage $i $bx $y $k) }
+    Show-PvCursor $bx $y $k -12 0
+}
+
+# HP bar top left, key overlay on the right, like the in-game layout
+function Show-PvHud {
+    $k = 0.4
+    $bg = Get-SkinImage 'scorebar-bg'
+    if ($bg) { [void](Add-PreviewImage $bg (8 + $bg.Bmp.PixelWidth * $bg.Scale * $k / 2) (8 + $bg.Bmp.PixelHeight * $bg.Scale * $k / 2) $k) }
+    $marker = Get-SkinImage 'scorebar-marker'
+    $col = Get-SkinImage 'scorebar-colour'
+    $ox = if ($marker) { 12 } else { 5 }; $oy = if ($marker) { 13 } else { 16 }   # osu!'s fill offsets inside the bar
+    $endX = 8 + $ox * $k + 150; $midY = 8 + $oy * $k
+    if ($col) {
+        $w = $col.Bmp.PixelWidth * $col.Scale * $k; $h = $col.Bmp.PixelHeight * $col.Scale * $k
+        $e = Add-PreviewImage $col (8 + $ox * $k + $w / 2) (8 + $oy * $k + $h / 2) $k
+        $e.Clip = [Windows.Media.RectangleGeometry]::new([Windows.Rect]::new(0, 0, $w * 0.7, $h))   # 70% HP
+        $endX = 8 + $ox * $k + $w * 0.7; $midY = 8 + $oy * $k + $h / 2
+    }
+    $ki = if ($marker) { $marker } else { Get-SkinImage 'scorebar-ki' }
+    if ($ki) { [void](Add-PreviewImage $ki $endX $midY $k) }
+    if (-not ($bg -or $col)) { [void](Add-PvText 'HP bar: osu! default (or hidden)' 10 10) }
+
+    $x = 278
+    $ib = Get-SkinImage 'inputoverlay-background'
+    if ($ib) {
+        $e = Add-PreviewImage $ib $x 100 $k; $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
+        $tg = [Windows.Media.TransformGroup]::new(); [void]$tg.Children.Add([Windows.Media.RotateTransform]::new(90)); [void]$tg.Children.Add([Windows.Media.ScaleTransform]::new(1.05, 1.05)); $e.RenderTransform = $tg
+    }
+    $key = Get-SkinImage 'inputoverlay-key'
+    $tc = (Get-IniColor 'InputOverlayText' ([Windows.Media.Colors]::Black)).ToString()
+    $n = 0
+    foreach ($label in 'K1', 'K2', 'M1', 'M2') {
+        $ky = 66 + $n * 23; $n++
+        if ($key) { [void](Add-PreviewImage $key $x $ky $k) }
+        $t = Add-PvText $label ($x - 10) ($ky - 7) 9 $(if ($key) { $tc } else { '#A79FB3' }); $t.Width = 20; $t.TextAlignment = 'Center'
+    }
+}
+
+function Show-PvNumbers {
+    foreach ($n in 1..3) { Show-PvCircle (50 + ($n - 1) * 100) 50 0.5 $n }
+    $map = @{ ',' = 'score-comma'; '.' = 'score-dot'; '%' = 'score-percent'; 'x' = 'score-x' }
+    foreach ($line in @(@{ T = '12,345,678'; X = 14; Y = 122 }, @{ T = '321x'; X = 14; Y = 162 }, @{ T = '98.76%'; X = 175; Y = 162 })) {
+        $x = $line.X
+        foreach ($ch in $line.T.ToCharArray()) {
+            $g = if ($map.ContainsKey([string]$ch)) { $map[[string]$ch] } else { "score-$ch" }
+            $i = Get-SkinImage $g
+            if (-not $i) { [void](Add-PvText 'score numbers: osu! default' $line.X ($line.Y - 8)); break }
+            $w = $i.Bmp.PixelWidth * $i.Scale * 0.5
+            [void](Add-PreviewImage $i ($x + $w / 2) $line.Y 0.5); $x += $w
+        }
+    }
+}
+
+# redraws the preview for what you're looking at: the selected group (and element); the approach circle animates only while the window is active
+function Update-Preview {
+    $Preview.Children.Clear(); $script:apScale = $null
+    $sk = $script:selKey
+    $g = if ($script:view -eq 'cat') { $script:cat } else { 'Circles' }
+    if ($sk -and -not ($CATALOG[$g] -contains $sk)) { $sk = $null }   # the selection belongs to another group
+    switch ($g) {
+        'Cursor' { Show-PvCursor 165 100 1.1 -16 -9 }
+        'Judgements' {
+            $js = 'hit300', 'hit100', 'hit50', 'hit0'
+            if ($sk -like 'hit300?') { $js[0] = $sk } elseif ($sk -eq 'hit100k') { $js[1] = $sk }   # show the variant you picked
+            for ($n = 0; $n -lt 4; $n++) { Add-PvFit $js[$n] (40 + $n * 73) 95 68 90 0.6 }
+        }
+        'Numbers' { Show-PvNumbers }
+        'Interface' {
+            if (-not $sk -or $sk -like 'scorebar-*' -or $sk -like 'inputoverlay-*') { Show-PvHud }
+            else { Add-PvFit $sk 150 95 290 180 }
+        }
+        default {
+            if ($sk -match '^slider|^reversearrow') { Show-PvSlider }
+            else { Show-PvCircle 100 95 0.75 -Approach; Show-PvCursor 230 132 0.75 }
+        }
+    }
 }
 
 function Start-PreviewAnim {
@@ -1465,7 +1626,7 @@ try {
     (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -1494,12 +1655,12 @@ try {
     foreach ($c in $CATALOG.Keys) {
         $rb = [Windows.Controls.RadioButton]::new(); $rb.GroupName = 'cat'; $rb.Content = $c; $rb.Tag = $c
         $rb.IsChecked = $c -eq $script:cat
-        $rb.Add_Checked({ param($s) $script:cat = $s.Tag; $script:view = 'cat'; Show-List })
+        $rb.Add_Checked({ param($s) $script:cat = $s.Tag; $script:view = 'cat'; Show-List; Update-Preview })
         [void]$CatPanel.Children.Add($rb)
     }
     $miss = [Windows.Controls.RadioButton]::new(); $miss.GroupName = 'cat'; $miss.Margin = [Windows.Thickness]::new(14, 0, 6, 8)
     $miss.Content = 'Missing parts'; $miss.ToolTip = 'Elements this skin lacks, and images without an HD (@2x) version'
-    $miss.Add_Checked({ $script:view = 'missing'; Show-List })
+    $miss.Add_Checked({ $script:view = 'missing'; Show-List; Update-Preview })
     [void]$CatPanel.Children.Add($miss)
     # "start fresh" choices: icon, title and a one-line explanation, in the same radio group as the skins
     $starter = $null; $blank = $null
@@ -1555,7 +1716,20 @@ try {
     $HideHp.Add_Click({ Hide-HpBar })
     $ModuleBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Skin-Studio/blob/main/docs/MODULE.md' })
     $script:soundCopies = @{}
-    $Preview.Add_MouseLeftButtonDown({ Invoke-PreviewHit })
+    $PvBox.Add_MouseLeftButtonDown({ Invoke-PreviewHit })
+    $StopSnd.Add_Click({ Stop-Sound })
+    $script:pvZoom = 1.0; $script:pvOx = 0.0; $script:pvOy = 0.0; $script:pvDrag = $null
+    $ZoomIn.Add_Click({ Invoke-PvZoom 1.25 })
+    $ZoomOut.Add_Click({ Invoke-PvZoom 0.8 })
+    $ZoomReset.Add_Click({ $script:pvZoom = 1.0; $script:pvOx = 0.0; $script:pvOy = 0.0; Set-PvView })
+    $PvBox.Add_MouseWheel({ param($s, $e) $p = $e.GetPosition($PvBox); Invoke-PvZoom $(if ($e.Delta -gt 0) { 1.2 } else { 1 / 1.2 }) $p.X $p.Y; $e.Handled = $true })
+    $PvBox.Add_MouseRightButtonDown({ param($s, $e) $script:pvDrag = @{ P = $e.GetPosition($PvBox); X = $script:pvOx; Y = $script:pvOy }; [void]$PvBox.CaptureMouse(); $PvBox.Cursor = 'SizeAll' })
+    $PvBox.Add_MouseMove({ param($s, $e)
+            if (-not $script:pvDrag) { return }
+            $p = $e.GetPosition($PvBox); $script:pvOx = $script:pvDrag.X + $p.X - $script:pvDrag.P.X; $script:pvOy = $script:pvDrag.Y + $p.Y - $script:pvDrag.P.Y; Set-PvView })
+    $PvBox.Add_MouseRightButtonUp({ $script:pvDrag = $null; $PvBox.ReleaseMouseCapture(); $PvBox.Cursor = 'Hand' })
+    $PvBox.Add_SizeChanged({ Set-PvView })
+    $PvGrip.Add_DragDelta({ param($s, $e) $PvBox.Height = [math]::Min(560, [math]::Max(150, $PvBox.Height + $e.VerticalChange)) })
     $SaveNew.Add_Click({ Save-NewSkin })
     $Overwrite.Add_Click({ Save-OverBase })
     $ExportOsk.Add_Click({ Export-Osk })
@@ -1565,6 +1739,7 @@ try {
     $win.Add_KeyDown({
             param($s, $e)
             if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin; return }
+            if ($e.Key -eq 'Escape') { Stop-Sound; return }
             # Z / X tap like in game, unless you're typing somewhere
             $typing = [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.TextBox] -or [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.PasswordBox]
             if (($e.Key -eq 'Z' -or $e.Key -eq 'X') -and -not $e.IsRepeat -and -not $typing) { $e.Handled = $true; Invoke-PreviewHit }
