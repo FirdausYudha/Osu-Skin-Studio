@@ -16,6 +16,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
 - The skin list on the left can be resized (drag the gap next to it) or hidden with the menu button or **Ctrl+B**, to give the elements more room.
 - The preview and selected-element panel on the right can be resized too: drag the gap to its left.
+- The selected-element panel has its own search: type part of a skin's name to list only those skins. It stays while you click other elements, so you can quickly take several parts from one skin.
 - **Search elements** (above the groups, or **Ctrl+F**) finds any element by name in every group, e.g. `cursor`, `hit300`, `clap`.
 - Select an element to see every installed skin that has it, with sound previews and thumbnails. Click **Use** to take it, or **All** to take the whole group from that skin.
 - **Import** to use your own `.wav` / `.ogg` / `.mp3` or `.png`.

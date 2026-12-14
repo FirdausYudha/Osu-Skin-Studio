@@ -654,7 +654,7 @@ $xaml = @'
    <!-- middle: tab content -->
    <Grid Grid.Column="2">
     <DockPanel x:Name="ElementsPanel">
-     <Grid DockPanel.Dock="Top" Margin="0,0,0,8" HorizontalAlignment="Left" Width="320" ToolTip="Find any element by name, in every group (Ctrl+F)">
+     <Grid DockPanel.Dock="Top" Margin="0,0,0,8" ToolTip="Find any element by name, in every group (Ctrl+F)">
       <TextBox x:Name="ElemSearch" Tag="Search elements: cursor, hit300, clap..." Padding="30,6,8,6"/>
       <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7E7590" FontSize="12" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
      </Grid>
@@ -806,6 +806,10 @@ $xaml = @'
         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7A7;" FontSize="12"/><TextBlock Text="Reset"/></StackPanel>
        </Button>
       </StackPanel>
+      <Grid Margin="0,10,0,0" ToolTip="Show only the skins whose name contains this. It stays while you click other elements.">
+       <TextBox x:Name="CandSearch" Tag="Search your skins for this element" Padding="30,6,8,6"/>
+       <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7E7590" FontSize="12" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+      </Grid>
      </StackPanel>
      <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel x:Name="CandList">
@@ -1005,8 +1009,9 @@ function Show-Candidates {
     $card.Child = $row
     [void]$CandList.Children.Add($card)
 
-    $any = $false
+    $any = $false; $cq = $CandSearch.Text.Trim().ToLowerInvariant()
     foreach ($d in $script:skinDirs) {
+        if ($cq -and -not $d.Name.ToLowerInvariant().Contains($cq)) { continue }
         $files = @(Find-Element $d.FullName $k)
         if (-not $files.Count) { continue }
         $any = $true
@@ -1031,7 +1036,7 @@ function Show-Candidates {
         $card.Child = $row
         [void]$CandList.Children.Add($card)
     }
-    if (-not $any) { $t = New-Text 'None of your skins has this one. Import your own, or choose None above.' 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
+    if (-not $any) { $t = New-Text $(if ($cq) { "No skin named like '$($CandSearch.Text.Trim())' has this one. Clear the search to see all." } else { 'None of your skins has this one. Import your own, or choose None above.' }) 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
     $isImage = -not (Test-Sound $k)
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
@@ -2066,7 +2071,7 @@ try {
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -2163,6 +2168,7 @@ try {
     $PvBox.Add_MouseEnter({ if ($win.IsActive -and -not $script:pvDrag) { Start-Game } })
     $PvBox.Add_MouseLeave({ Stop-Game })
     $SideBtn.Add_Click({ Switch-Sidebar })
+    $CandSearch.Add_TextChanged({ if ($script:selKey) { Show-Candidates } })
     $ElemSearch.Add_TextChanged({
             $script:view = if ($ElemSearch.Text.Trim()) { 'search' } elseif ($script:missRb.IsChecked) { 'missing' } else { 'cat' }
             Show-List; Update-Preview
