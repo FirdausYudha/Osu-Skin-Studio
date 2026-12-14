@@ -14,10 +14,16 @@ public static class Px {
             p[i + 2] = (byte)(p[i + 2] * (1 - k) + r * l * k);
         }
     }
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(System.IntPtr h, int attr, ref int value, int size);
+    // dark title bar (Windows 10/11) coloured like the window (Windows 11)
+    public static void DarkTitle(System.IntPtr h, int colorref) {
+        int on = 1; DwmSetWindowAttribute(h, 20, ref on, 4);
+        DwmSetWindowAttribute(h, 35, ref colorref, 4);
+    }
 }
 '@
 
-$PLAY = [string][char]0x25B6
 
 $CATALOG = [ordered]@{
     'Hitsounds'   = 'normal-hitnormal', 'normal-hitclap', 'normal-hitwhistle', 'normal-hitfinish',
@@ -190,8 +196,44 @@ function New-Glyph($text, $font, $em, $fill, $outline) {
     New-Canvas $w $h { param($dc) $dc.DrawGeometry((New-Brush $fill), [Windows.Media.Pen]::new((New-Brush $outline), $em * 0.06), $geo) }
 }
 
+# ---------- AI theme (logic) ----------
+
+$AI_SYSTEM = @'
+You design colour themes for osu! skins. Reply with only a JSON object and no other text:
+{"name": "short skin name", "combo": ["#RRGGBB", "#RRGGBB", "#RRGGBB", "#RRGGBB"],
+ "cursor_fill": "#RRGGBB", "cursor_border": "#RRGGBB", "circle_ring": "#RRGGBB", "approach": "#RRGGBB",
+ "number_fill": "#RRGGBB", "number_outline": "#RRGGBB", "slider_border": "#RRGGBB",
+ "sounds_from": "exact name of one installed skin whose hitsounds likely fit the theme, or empty"}
+Combo colours are tinted onto white hit circles: keep them vivid and clearly different from each other.
+Numbers are drawn on top of the circles, so they must stay readable on every combo colour.
+'@
+
+# model reply -> validated theme; any colour that is missing or malformed is left out so the current one stays
+function ConvertFrom-AiTheme($text) {
+    $text = $text -replace '(?s)<think>.*?</think>', ''          # local reasoning models print their thoughts first
+    $json = [regex]::Match($text, '(?s)\{.*\}').Value
+    if (-not $json) { throw "The model didn't reply with a theme. Try again or pick another model." }
+    $t = $json | ConvertFrom-Json
+    $hex = '^#[0-9A-Fa-f]{6}$'
+    $combo = @(@($t.combo) | Where-Object { "$_" -match $hex } | Select-Object -First 8)
+    if ($combo.Count -lt 2) { throw 'The model sent fewer than 2 usable combo colours. Try again.' }
+    $name = ("$($t.name)" -replace '[^\w \-()!.]', '').Trim()
+    $out = @{ Name = $name.Substring(0, [math]::Min(40, $name.Length)); Combo = $combo; SoundsFrom = "$($t.sounds_from)".Trim() }
+    foreach ($k in 'cursor_fill', 'cursor_border', 'circle_ring', 'approach', 'number_fill', 'number_outline', 'slider_border') {
+        $out[$k] = if ("$($t.$k)" -match $hex) { "$($t.$k)".ToUpper() } else { $null }
+    }
+    $out
+}
+
+function ConvertTo-Rgb($hex) { $c = [Windows.Media.ColorConverter]::ConvertFromString($hex); "$($c.R),$($c.G),$($c.B)" }
+
 if ($SelfTest) {
     function Assert($cond, $what) { if (-not $cond) { throw "FAIL: $what" } }
+    $a = ConvertFrom-AiTheme "<think>hmm {not this}</think>Sure! {`"name`": `"Deep/Sea`", `"combo`": [`"#00ccff`", `"bad`", `"#112233`"], `"cursor_fill`": `"#ff0000`", `"approach`": 5}"
+    Assert ($a.Combo.Count -eq 2 -and $a.Name -eq 'DeepSea') 'AI reply: think tags, invalid colours, unsafe name chars'
+    Assert ($a.cursor_fill -eq '#FF0000' -and $null -eq $a.approach) 'AI reply: colours validated'
+    Assert ((ConvertTo-Rgb '#00CCFF') -eq '0,204,255') 'hex to skin.ini colour'
+    $bad = $false; try { ConvertFrom-AiTheme 'no json here' } catch { $bad = $true }; Assert $bad 'AI reply without JSON rejected'
     $script:ini = [Collections.Generic.List[string]]::new([string[]]@('[General]', 'Name: A', '', '[Colours]', 'Combo1: 1,2,3', ''))
     Set-Ini 'General' 'Author' 'me'; Set-Ini 'Colours' 'Combo1' '9,9,9'; Set-Ini 'Colours' 'Combo2' '4,5,6'
     Set-Ini 'Fonts' 'HitCirclePrefix' 'default'; Set-Ini 'General' 'Name' ''; Set-Ini 'General' 'Nope' ''
@@ -232,101 +274,376 @@ function B($hex) { $brushConv.ConvertFromString($hex) }
 
 $xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-  Title="osu! skin studio" Width="1240" Height="800" MinWidth="1000" MinHeight="560" WindowStartupLocation="CenterScreen"
-  Background="#16161D" Foreground="#E8E8F0" FontFamily="Segoe UI" FontSize="13" UseLayoutRounding="True">
+  Title="osu! skin studio" Width="1280" Height="820" MinWidth="1060" MinHeight="600" WindowStartupLocation="CenterScreen"
+  Background="#17141C" Foreground="#F2EEF6" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="13" UseLayoutRounding="True"
+  TextOptions.TextFormattingMode="Display">
  <Window.Resources>
+  <FontFamily x:Key="IconFont">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
+  <Style x:Key="Icon" TargetType="TextBlock">
+   <Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="14"/>
+   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="0,0,8,0"/>
+  </Style>
+
+  <!-- buttons: pink = main action, Ghost = everything else -->
   <Style TargetType="Button">
-   <Setter Property="Background" Value="#FF66AA"/><Setter Property="Foreground" Value="White"/>
-   <Setter Property="Padding" Value="14,7"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Background" Value="#FF66AB"/><Setter Property="Foreground" Value="White"/>
+   <Setter Property="Padding" Value="16,8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="Button">
-     <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
-      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+     <Border x:Name="b" Background="{TemplateBinding Background}" CornerRadius="8">
+      <Grid>
+       <Border x:Name="hl" Background="White" Opacity="0" CornerRadius="8"/>
+       <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+      </Grid>
      </Border>
      <ControlTemplate.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.85"/></Trigger>
-      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.5"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="hl" Property="Opacity" Value="0.1"/></Trigger>
+      <Trigger Property="IsPressed" Value="True"><Setter TargetName="hl" Property="Opacity" Value="0.2"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.4"/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value></Setter>
   </Style>
+  <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#342C3E"/><Setter Property="Foreground" Value="#E6E0EC"/>
+  </Style>
+  <Style x:Key="Round" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+   <Setter Property="Background" Value="#342C3E"/><Setter Property="Padding" Value="0"/>
+   <Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="14"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Button">
+     <Grid>
+      <Ellipse x:Name="e" Fill="{TemplateBinding Background}"/>
+      <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="2,0,0,0"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="e" Property="Fill" Value="#FF66AB"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="e" Property="Opacity" Value="0.35"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+
+  <!-- pills: categories and other one-of-many choices -->
   <Style TargetType="ToggleButton">
-   <Setter Property="Foreground" Value="#C8C8D8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,6,6"/>
+   <Setter Property="Foreground" Value="#CFC8D8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,6,8"/>
    <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="ToggleButton">
-     <Border x:Name="b" Background="#24242E" CornerRadius="14" Padding="12,5"><ContentPresenter/></Border>
+     <Border x:Name="b" Background="#26212E" BorderBrush="#342C3E" BorderThickness="1" CornerRadius="15" Padding="14,6"><ContentPresenter/></Border>
      <ControlTemplate.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#30303C"/></Trigger>
-      <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="#FF66AA"/><Setter Property="Foreground" Value="White"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#312A3A"/></Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="b" Property="Background" Value="#FF66AB"/><Setter TargetName="b" Property="BorderBrush" Value="#FF66AB"/>
+       <Setter Property="Foreground" Value="White"/>
+      </Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value></Setter>
   </Style>
   <Style TargetType="RadioButton" BasedOn="{StaticResource {x:Type ToggleButton}}"/>
-  <Style x:Key="SkinItem" TargetType="RadioButton">
-   <Setter Property="Foreground" Value="#C8C8D8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,0,2"/>
+
+  <!-- top tabs: text with a pink underline -->
+  <Style x:Key="Tab" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="#A79FB3"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="14"/><Setter Property="FontWeight" Value="SemiBold"/>
    <Setter Property="Template"><Setter.Value>
     <ControlTemplate TargetType="RadioButton">
-     <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="10,6"><ContentPresenter/></Border>
+     <Grid Background="Transparent" Margin="0,0,26,0">
+      <ContentPresenter Margin="2,8,2,12"/>
+      <Border x:Name="bar" Height="3" CornerRadius="2" Background="#FF66AB" VerticalAlignment="Bottom" Opacity="0"/>
+     </Grid>
      <ControlTemplate.Triggers>
-      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#24242E"/></Trigger>
-      <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="#FF66AA"/><Setter Property="Foreground" Value="White"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="#F2EEF6"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="bar" Property="Opacity" Value="1"/><Setter Property="Foreground" Value="White"/></Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate>
    </Setter.Value></Setter>
   </Style>
-  <Style TargetType="TextBox">
-   <Setter Property="Background" Value="#24242E"/><Setter Property="Foreground" Value="#E8E8F0"/><Setter Property="BorderBrush" Value="#34343F"/>
-   <Setter Property="Padding" Value="8,5"/><Setter Property="CaretBrush" Value="White"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+
+  <!-- left list: selected skin gets a tinted row and a pink bar -->
+  <Style x:Key="SkinItem" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="#CFC8D8"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="0,0,0,2"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="RadioButton">
+     <Grid Background="Transparent">
+      <Border x:Name="b" Background="Transparent" CornerRadius="8" Padding="14,7"><ContentPresenter/></Border>
+      <Border x:Name="bar" Width="3" CornerRadius="2" HorizontalAlignment="Left" Margin="0,7" Background="#FF66AB" Opacity="0"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#2A2431"/></Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="b" Property="Background" Value="#3A2740"/><Setter TargetName="bar" Property="Opacity" Value="1"/>
+       <Setter Property="Foreground" Value="White"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
   </Style>
-  <Style TargetType="CheckBox"><Setter Property="Foreground" Value="#C8C8D8"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
+
+  <!-- inputs: rounded, pink focus ring, Tag = placeholder -->
+  <Style TargetType="TextBox">
+   <Setter Property="Background" Value="#1C1822"/><Setter Property="Foreground" Value="#F2EEF6"/><Setter Property="BorderBrush" Value="#3A3245"/>
+   <Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="8,6"/><Setter Property="CaretBrush" Value="White"/>
+   <Setter Property="SelectionBrush" Value="#FF66AB"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="TextBox">
+     <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+      <Grid Margin="{TemplateBinding Padding}">
+       <TextBlock x:Name="ph" Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Foreground="#6F6780" Margin="3,0,0,0"
+                  VerticalAlignment="Center" Visibility="Collapsed" IsHitTestVisible="False"/>
+       <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center"/>
+      </Grid>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="Text" Value=""><Setter TargetName="ph" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#54496B"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#FF66AB"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="PasswordBox">
+   <Setter Property="Background" Value="#1C1822"/><Setter Property="Foreground" Value="#F2EEF6"/><Setter Property="BorderBrush" Value="#3A3245"/>
+   <Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="8,6"/><Setter Property="CaretBrush" Value="White"/>
+   <Setter Property="SelectionBrush" Value="#FF66AB"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="PasswordBox">
+     <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8">
+      <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" VerticalAlignment="Center"/>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="#FF66AB"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="#CFC8D8"/><Setter Property="Margin" Value="0,8,0,0"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="CheckBox">
+     <StackPanel Orientation="Horizontal" Background="Transparent">
+      <Border x:Name="box" Width="18" Height="18" CornerRadius="5" BorderThickness="2" BorderBrush="#5A4E68" VerticalAlignment="Center">
+       <Path x:Name="mark" Data="M2.5,7 L5.5,10 L11.5,3.5" Stroke="White" StrokeThickness="2.2" Visibility="Collapsed"
+             StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+      </Border>
+      <ContentPresenter Margin="10,0,0,0" VerticalAlignment="Center"/>
+     </StackPanel>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="box" Property="BorderBrush" Value="#FF85BC"/></Trigger>
+      <Trigger Property="IsChecked" Value="True">
+       <Setter TargetName="box" Property="Background" Value="#FF66AB"/><Setter TargetName="box" Property="BorderBrush" Value="#FF66AB"/>
+       <Setter TargetName="mark" Property="Visibility" Value="Visible"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+
+  <!-- slider: pink fill with a white ball, like a slider ball -->
+  <Style x:Key="SliderFill" TargetType="RepeatButton">
+   <Setter Property="Focusable" Value="False"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="#FF66AB"/></Grid></ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="SliderRest" TargetType="RepeatButton">
+   <Setter Property="Focusable" Value="False"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="#3A3245"/></Grid></ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+  <Style TargetType="Slider">
+   <Setter Property="Cursor" Value="Hand"/><Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="Slider">
+     <Track x:Name="PART_Track" Height="22">
+      <Track.DecreaseRepeatButton><RepeatButton Command="Slider.DecreaseLarge" Style="{StaticResource SliderFill}"/></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Command="Slider.IncreaseLarge" Style="{StaticResource SliderRest}"/></Track.IncreaseRepeatButton>
+      <Track.Thumb>
+       <Thumb>
+        <Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Width="16" Height="16" Fill="White" Stroke="#FF66AB" StrokeThickness="3"/></ControlTemplate></Thumb.Template>
+       </Thumb>
+      </Track.Thumb>
+     </Track>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+
+  <!-- thin dark scrollbars -->
+  <Style TargetType="ScrollBar">
+   <Setter Property="Width" Value="10"/><Setter Property="MinWidth" Value="10"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ScrollBar">
+     <Track x:Name="PART_Track" IsDirectionReversed="True">
+      <Track.Thumb>
+       <Thumb>
+        <Thumb.Template>
+         <ControlTemplate TargetType="Thumb">
+          <Border x:Name="t" Background="#3E3549" CornerRadius="4" Margin="2"/>
+          <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="t" Property="Background" Value="#5E5070"/></Trigger></ControlTemplate.Triggers>
+         </ControlTemplate>
+        </Thumb.Template>
+       </Thumb>
+      </Track.Thumb>
+     </Track>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+   <Style.Triggers>
+    <Trigger Property="Orientation" Value="Horizontal">
+     <Setter Property="Width" Value="Auto"/><Setter Property="MinWidth" Value="0"/><Setter Property="Height" Value="10"/>
+     <Setter Property="Template"><Setter.Value>
+      <ControlTemplate TargetType="ScrollBar">
+       <Track x:Name="PART_Track"><Track.Thumb><Thumb><Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#3E3549" CornerRadius="4" Margin="2"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb></Track>
+      </ControlTemplate>
+     </Setter.Value></Setter>
+    </Trigger>
+   </Style.Triggers>
+  </Style>
+
+  <Style TargetType="ToolTip">
+   <Setter Property="Foreground" Value="#F2EEF6"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ToolTip">
+     <Border Background="#2D2636" BorderBrush="#463C52" BorderThickness="1" CornerRadius="6" Padding="9,6" MaxWidth="340">
+      <ContentPresenter><ContentPresenter.Resources><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/></Style></ContentPresenter.Resources></ContentPresenter>
+     </Border>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+
+  <Style TargetType="ListBox">
+   <Setter Property="Background" Value="#1C1822"/><Setter Property="BorderBrush" Value="#3A3245"/><Setter Property="Foreground" Value="#E6E0EC"/>
+   <Setter Property="Padding" Value="4"/><Setter Property="MaxHeight" Value="150"/>
+  </Style>
+  <Style TargetType="ListBoxItem">
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="ListBoxItem">
+     <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="8,5"><ContentPresenter/></Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="#312A3A"/></Trigger>
+      <Trigger Property="IsSelected" Value="True"><Setter TargetName="b" Property="Background" Value="#FF66AB"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
+
   <Style x:Key="Label" TargetType="TextBlock">
-   <Setter Property="Foreground" Value="#6E6E85"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Margin" Value="2,0,0,6"/>
+   <Setter Property="Foreground" Value="#7E7590"/><Setter Property="FontSize" Value="11"/><Setter Property="FontWeight" Value="Bold"/><Setter Property="Margin" Value="2,0,0,8"/>
+  </Style>
+  <Style x:Key="Panel" TargetType="Border">
+   <Setter Property="Background" Value="#1F1B26"/><Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="14"/>
   </Style>
   <Style x:Key="Card" TargetType="Border">
-   <Setter Property="Background" Value="#1F1F28"/><Setter Property="CornerRadius" Value="8"/><Setter Property="Padding" Value="14"/>
-   <Setter Property="Margin" Value="0,0,12,12"/><Setter Property="Width" Value="290"/>
+   <Setter Property="Background" Value="#231E2A"/><Setter Property="BorderBrush" Value="#2F2838"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="CornerRadius" Value="12"/><Setter Property="Padding" Value="16"/><Setter Property="Margin" Value="0,0,12,12"/><Setter Property="Width" Value="290"/>
+  </Style>
+  <Style x:Key="CardTitle" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="Foreground" Value="#A79FB3"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,4,0,0"/></Style>
+  <Style x:Key="Tile" TargetType="Border">
+   <Setter Property="Background" Value="#231E2A"/><Setter Property="CornerRadius" Value="10"/><Setter Property="Cursor" Value="Hand"/>
+   <Style.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#2C2635"/></Trigger></Style.Triggers>
   </Style>
   <Style x:Key="Swatch" TargetType="Border">
-   <Setter Property="Width" Value="34"/><Setter Property="Height" Value="22"/><Setter Property="CornerRadius" Value="4"/>
+   <Setter Property="Width" Value="40"/><Setter Property="Height" Value="26"/><Setter Property="CornerRadius" Value="6"/>
    <Setter Property="BorderBrush" Value="#55FFFFFF"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Cursor" Value="Hand"/>
    <Setter Property="Margin" Value="0,0,14,0"/><Setter Property="ToolTip" Value="Click to pick a colour"/>
   </Style>
   <Style x:Key="FieldLabel" TargetType="TextBlock">
-   <Setter Property="Width" Value="64"/><Setter Property="Foreground" Value="#9A9AB0"/><Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="Width" Value="64"/><Setter Property="Foreground" Value="#A79FB3"/><Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
  </Window.Resources>
- <Grid Margin="16">
+
+ <Grid Margin="18,10,18,16">
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+  <!-- header: logo, tabs, how-to steps -->
   <DockPanel>
-   <TextBlock Text="osu! skin studio" FontSize="20" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,28,0"/>
+   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,36,0">
+    <Grid Width="30" Height="30" Margin="0,0,10,0">
+     <Ellipse Fill="#FF66AB"/><Ellipse Margin="5" Stroke="White" StrokeThickness="2.5"/>
+    </Grid>
+    <TextBlock VerticalAlignment="Center" FontSize="19"><Run Text="osu!" FontWeight="Bold"/><Run Text=" skin studio" Foreground="#CFC8D8"/></TextBlock>
+   </StackPanel>
+   <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#7E7590" FontSize="12">
+    <Run Text="1" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Pick a base   "/>
+    <Run Text="2" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Swap or create parts   "/>
+    <Run Text="3" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Save"/>
+   </TextBlock>
    <StackPanel x:Name="TabPanel" Orientation="Horizontal" VerticalAlignment="Center">
-    <RadioButton GroupName="tab" Tag="ElementsPanel" Content="Elements" IsChecked="True"/>
-    <RadioButton GroupName="tab" Tag="IniPanel" Content="skin.ini"/>
-    <RadioButton GroupName="tab" Tag="DesignPanel" Content="Designer"/>
+    <RadioButton Style="{StaticResource Tab}" GroupName="tab" Tag="ElementsPanel" IsChecked="True" AutomationProperties.Name="Elements">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8A9;"/><TextBlock Text="Elements"/></StackPanel>
+    </RadioButton>
+    <RadioButton Style="{StaticResource Tab}" GroupName="tab" Tag="DesignPanel" AutomationProperties.Name="Designer">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE790;"/><TextBlock Text="Designer"/></StackPanel>
+    </RadioButton>
+    <RadioButton Style="{StaticResource Tab}" GroupName="tab" Tag="IniPanel" AutomationProperties.Name="skin.ini">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE713;"/><TextBlock Text="skin.ini"/></StackPanel>
+    </RadioButton>
    </StackPanel>
   </DockPanel>
-  <Grid Grid.Row="1" Margin="0,14,0,0">
+
+  <Grid Grid.Row="1" Margin="0,12,0,0">
    <Grid.ColumnDefinitions>
-    <ColumnDefinition Width="240"/><ColumnDefinition Width="16"/><ColumnDefinition/><ColumnDefinition Width="16"/><ColumnDefinition Width="320"/>
+    <ColumnDefinition Width="250"/><ColumnDefinition Width="14"/><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="330"/>
    </Grid.ColumnDefinitions>
-   <DockPanel>
-    <TextBlock DockPanel.Dock="Top" Text="BASE SKIN" Style="{StaticResource Label}"/>
-    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="SkinList"/></ScrollViewer>
-   </DockPanel>
+
+   <!-- left: base skin -->
+   <Border Style="{StaticResource Panel}" Padding="10,14">
+    <DockPanel>
+     <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="START FRESH" Style="{StaticResource Label}" Margin="6,0,0,6"/>
+      <StackPanel x:Name="StartList" Margin="0,0,0,12"/>
+      <TextBlock x:Name="SkinCount" Text="YOUR SKINS" Style="{StaticResource Label}" Margin="6,0,0,8"/>
+      <Grid Margin="2,0,2,8">
+       <TextBox x:Name="SkinSearch" Tag="Search skins" Padding="30,6,8,6"/>
+       <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7E7590" FontSize="12" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
+      </Grid>
+     </StackPanel>
+     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="SkinList"/></ScrollViewer>
+    </DockPanel>
+   </Border>
+
+   <!-- middle: tab content -->
    <Grid Grid.Column="2">
     <DockPanel x:Name="ElementsPanel">
      <WrapPanel x:Name="CatPanel" DockPanel.Dock="Top" Margin="0,0,0,6"/>
      <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ElemList"/></ScrollViewer>
     </DockPanel>
-    <ScrollViewer x:Name="IniPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
-     <StackPanel x:Name="IniForm"/>
-    </ScrollViewer>
     <ScrollViewer x:Name="DesignPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
      <WrapPanel>
+      <Border Style="{StaticResource Card}" Width="592" BorderThickness="1.5">
+       <Border.BorderBrush><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#FF66AB" Offset="0"/><GradientStop Color="#8866FF" Offset="1"/></LinearGradientBrush></Border.BorderBrush>
+       <StackPanel>
+        <StackPanel Orientation="Horizontal">
+         <TextBlock Style="{StaticResource Icon}" Text="&#xE945;" Foreground="#FF66AB" FontSize="16"/>
+         <TextBlock Text="AI theme" Style="{StaticResource CardTitle}"/>
+        </StackPanel>
+        <TextBlock Style="{StaticResource Hint}" Margin="0,4,0,12"
+                   Text="Describe a look. The AI picks combo, cursor, hit circle and number colours (plus hitsounds from one of your skins), then everything below is generated for you."/>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+         <RadioButton x:Name="AiLocal" GroupName="ai" Content="Local (LM Studio, Ollama)" IsChecked="True" ToolTip="Runs on your PC. Free, private, nothing leaves your computer."/>
+         <RadioButton x:Name="AiClaude" GroupName="ai" Content="Claude API" ToolTip="Anthropic's cloud models. Needs an API key; each theme is one small paid request."/>
+        </StackPanel>
+        <DockPanel x:Name="AiUrlRow" Margin="0,0,0,8"><TextBlock Text="Server" Style="{StaticResource FieldLabel}"/>
+         <TextBox x:Name="AiUrl" Tag="http://localhost:1234" ToolTip="LM Studio: http://localhost:1234 (Developer tab, Start Server)   Ollama: http://localhost:11434"/></DockPanel>
+        <DockPanel x:Name="AiKeyRow" Margin="0,0,0,8" Visibility="Collapsed"><TextBlock Text="API key" Style="{StaticResource FieldLabel}"/>
+         <PasswordBox x:Name="AiKey" ToolTip="From platform.claude.com (API keys). Saved encrypted for your Windows account only. Empty = use the ANTHROPIC_API_KEY variable."/></DockPanel>
+        <DockPanel Margin="0,0,0,4"><TextBlock Text="Model" Style="{StaticResource FieldLabel}"/>
+         <Button x:Name="AiRefresh" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Margin="8,0,0,0" Padding="12,7" ToolTip="Ask the provider which models it has">
+          <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="12"/><TextBlock Text="Load list"/></StackPanel>
+         </Button>
+         <TextBox x:Name="AiModel" Tag="Click Load list, or type a model id"/></DockPanel>
+        <ListBox x:Name="AiModels" Margin="64,0,0,8" Visibility="Collapsed"/>
+        <DockPanel Margin="0,4,0,0"><TextBlock Text="Theme" Style="{StaticResource FieldLabel}"/><TextBox x:Name="AiPrompt" Tag="e.g. deep ocean at night, neon cyan"/></DockPanel>
+        <Button x:Name="AiGo" Margin="0,14,0,0" HorizontalAlignment="Left">
+         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE945;"/><TextBlock Text="Make theme"/></StackPanel>
+        </Button>
+       </StackPanel>
+      </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
-        <TextBlock Text="Cursor" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock Text="Cursor" Style="{StaticResource CardTitle}"/>
         <Image x:Name="CurPrev" Width="96" Height="96" Margin="0,10"/>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
          <TextBlock Text="Fill" Style="{StaticResource FieldLabel}"/><Border x:Name="CurFill" Style="{StaticResource Swatch}" Tag="#FF66AA"/>
@@ -335,25 +652,25 @@ $xaml = @'
         <DockPanel><TextBlock Text="Size" Style="{StaticResource FieldLabel}"/><Slider x:Name="CurSize" Minimum="16" Maximum="40" Value="28"/></DockPanel>
         <CheckBox x:Name="CurGlow" Content="Glow" IsChecked="True"/>
         <CheckBox x:Name="CurTrail" Content="Also make a matching cursor trail" IsChecked="True"/>
-        <Button x:Name="CurGo" Content="Generate &amp; use" Margin="0,12,0,0"/>
+        <Button x:Name="CurGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
-        <TextBlock Text="Hit circles" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock Text="The circle is white so osu! tints it with your combo colours." Foreground="#8A8AA0" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <TextBlock Text="Hit circles" Style="{StaticResource CardTitle}"/>
+        <TextBlock Text="The circle is white so osu! tints it with your combo colours." Style="{StaticResource Hint}"/>
         <Image x:Name="HcPrev" Width="96" Height="96" Margin="0,10"/>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
          <TextBlock Text="Ring" Style="{StaticResource FieldLabel}"/><Border x:Name="HcRing" Style="{StaticResource Swatch}" Tag="#FFFFFF"/>
          <TextBlock Text="Approach" Style="{StaticResource FieldLabel}" Width="62"/><Border x:Name="HcApproach" Style="{StaticResource Swatch}" Tag="#FFFFFF"/>
         </StackPanel>
         <DockPanel><TextBlock Text="Ring width" Style="{StaticResource FieldLabel}"/><Slider x:Name="HcWidth" Minimum="4" Maximum="30" Value="14"/></DockPanel>
-        <Button x:Name="HcGo" Content="Generate &amp; use" Margin="0,12,0,0"/>
+        <Button x:Name="HcGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
-        <TextBlock Text="Numbers" FontSize="15" FontWeight="SemiBold"/>
+        <TextBlock Text="Numbers" Style="{StaticResource CardTitle}"/>
         <Image x:Name="NumPrev" Height="56" Margin="0,10" HorizontalAlignment="Left"/>
         <DockPanel Margin="0,0,0,8"><TextBlock Text="Font" Style="{StaticResource FieldLabel}"/><TextBox x:Name="NumFont" Text="Segoe UI Black" ToolTip="Any font installed on your PC"/></DockPanel>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
@@ -362,54 +679,80 @@ $xaml = @'
         </StackPanel>
         <CheckBox x:Name="NumDefault" Content="Hit circle numbers (default-0..9)" IsChecked="True"/>
         <CheckBox x:Name="NumScore" Content="Score numbers (score-0..9, x, %, comma, dot)" IsChecked="True"/>
-        <Button x:Name="NumGo" Content="Generate &amp; use" Margin="0,12,0,0"/>
+        <Button x:Name="NumGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
       <Border Style="{StaticResource Card}">
        <StackPanel>
-        <TextBlock Text="Recolor an image" FontSize="15" FontWeight="SemiBold"/>
-        <TextBlock x:Name="TintTarget" Text="Select an image element in Elements first." Foreground="#8A8AA0" TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <TextBlock Text="Recolor an image" Style="{StaticResource CardTitle}"/>
+        <TextBlock x:Name="TintTarget" Text="Select an image element in Elements first." Style="{StaticResource Hint}"/>
         <Image x:Name="TintPrev" Width="96" Height="96" Margin="0,10"/>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
          <TextBlock Text="Colour" Style="{StaticResource FieldLabel}"/><Border x:Name="TintColor" Style="{StaticResource Swatch}" Tag="#66CCFF"/>
         </StackPanel>
         <DockPanel><TextBlock Text="Strength" Style="{StaticResource FieldLabel}"/><Slider x:Name="TintStrength" Minimum="0.1" Maximum="1" Value="0.8"/></DockPanel>
-        <Button x:Name="TintGo" Content="Recolor &amp; use" Margin="0,12,0,0"/>
+        <Button x:Name="TintGo" Content="Recolor &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
      </WrapPanel>
     </ScrollViewer>
+    <ScrollViewer x:Name="IniPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+     <Border Style="{StaticResource Card}" Width="Auto" HorizontalAlignment="Left" Padding="20,16"><StackPanel x:Name="IniForm"/></Border>
+    </ScrollViewer>
    </Grid>
-   <Border Grid.Column="4" Background="#1A1A22" CornerRadius="8" Padding="12">
+
+   <!-- right: preview and the selected element -->
+   <Border Grid.Column="4" Style="{StaticResource Panel}">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
       <TextBlock Text="PREVIEW" Style="{StaticResource Label}"/>
-      <Border Background="#101016" CornerRadius="6" Height="160" Margin="0,0,0,14" ClipToBounds="True"
+      <Border CornerRadius="10" Height="190" Margin="0,0,0,16" ClipToBounds="True"
               ToolTip="Hit circle, number and approach circle in your Combo1 colour, plus cursor and trail">
+       <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#2E2238" Offset="0"/><GradientStop Color="#120F16" Offset="1"/></LinearGradientBrush></Border.Background>
        <Canvas x:Name="Preview" ClipToBounds="True"/>
       </Border>
-      <TextBlock Text="PICK FROM YOUR SKINS" Style="{StaticResource Label}"/>
-      <TextBlock x:Name="SelTitle" Text="Select an element" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-      <StackPanel Orientation="Horizontal" Margin="0,8,0,10">
-       <Button x:Name="ImportBtn" Content="Import file..." Background="#2E2E3A" Margin="0,0,6,0" IsEnabled="False"/>
-       <Button x:Name="ResetBtn" Content="Reset to base" Background="#2E2E3A" IsEnabled="False"/>
+      <TextBlock Text="SELECTED ELEMENT" Style="{StaticResource Label}"/>
+      <TextBlock x:Name="SelTitle" Text="Nothing selected" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+      <StackPanel Orientation="Horizontal" Margin="0,10,0,12">
+       <Button x:Name="ImportBtn" Style="{StaticResource Ghost}" Margin="0,0,8,0" Padding="12,7" IsEnabled="False" ToolTip="Use a png / wav / ogg / mp3 from your PC">
+        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8E5;" FontSize="12"/><TextBlock Text="Import file..."/></StackPanel>
+       </Button>
+       <Button x:Name="ResetBtn" Style="{StaticResource Ghost}" Padding="12,7" IsEnabled="False" ToolTip="Go back to what the base skin has">
+        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7A7;" FontSize="12"/><TextBlock Text="Reset"/></StackPanel>
+       </Button>
       </StackPanel>
      </StackPanel>
-     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="CandList"/></ScrollViewer>
+     <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel x:Name="CandList">
+       <TextBlock Style="{StaticResource Hint}" Text="Click any element in the middle. Every skin you have that contains it shows up here, ready to use."/>
+      </StackPanel>
+     </ScrollViewer>
     </DockPanel>
    </Border>
   </Grid>
-  <Grid Grid.Row="2" Margin="0,12,0,0">
-   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <TextBlock x:Name="Status" Foreground="#9A9AB0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-   <StackPanel Grid.Column="1" Orientation="Horizontal">
-    <TextBlock Text="New skin name" Foreground="#9A9AB0" VerticalAlignment="Center" Margin="0,0,8,0"/>
-    <TextBox x:Name="NewName" Width="220" Margin="0,0,8,0"/>
-    <Button x:Name="SaveNew" Content="Save as new skin" Margin="0,0,6,0"/>
-    <Button x:Name="Overwrite" Content="Overwrite base..." Background="#2E2E3A" Margin="0,0,6,0" ToolTip="Changes the base skin itself. A backup zip is made first."/>
-    <Button x:Name="ExportOsk" Content="Export .osk" Background="#2E2E3A"/>
-   </StackPanel>
-  </Grid>
+
+  <!-- footer: status and save -->
+  <Border Grid.Row="2" Style="{StaticResource Panel}" Margin="0,14,0,0" Padding="14,10">
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+     <TextBlock Style="{StaticResource Icon}" Text="&#xE946;" Foreground="#7E7590"/>
+     <TextBlock x:Name="Status" Foreground="#CFC8D8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+    </StackPanel>
+    <StackPanel Grid.Column="1" Orientation="Horizontal">
+     <TextBox x:Name="NewName" Width="220" Margin="0,0,8,0" Tag="New skin name" ToolTip="Name of the new skin folder"/>
+     <Button x:Name="SaveNew" Margin="0,0,8,0" ToolTip="Saves into your Skins folder (Ctrl+S)">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE74E;"/><TextBlock Text="Save as new skin"/></StackPanel>
+     </Button>
+     <Button x:Name="ExportOsk" Style="{StaticResource Ghost}" Margin="0,0,8,0" ToolTip="One file you can share or double-click to import">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE72D;"/><TextBlock Text="Export .osk"/></StackPanel>
+     </Button>
+     <Button x:Name="Overwrite" Style="{StaticResource Ghost}" ToolTip="Changes the base skin itself. A backup zip is made first.">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE70F;"/><TextBlock Text="Overwrite base..."/></StackPanel>
+     </Button>
+    </StackPanel>
+   </Grid>
+  </Border>
  </Grid>
 </Window>
 '@
@@ -443,15 +786,15 @@ function Play-Sound($file) {
 
 function New-Preview($key, $file, [int]$size) {
     if (Test-Sound $key) {
-        $b = [Windows.Controls.Button]::new()
-        $b.Content = $PLAY; $b.Width = $size; $b.Height = $size; $b.Padding = 0; $b.Background = B '#2E2E3A'; $b.Tag = $file
+        $b = [Windows.Controls.Button]::new(); $b.Style = $win.Resources['Round']
+        $b.Content = [string][char]0xE768; $b.Width = $size; $b.Height = $size; $b.Tag = $file
         $b.IsEnabled = [bool]$file; $b.ToolTip = 'Play'
         $b.Add_Click({ param($s) Play-Sound $s.Tag })
         return $b
     }
     $box = [Windows.Controls.Border]::new()
-    $box.Width = $size; $box.Height = $size; $box.CornerRadius = [Windows.CornerRadius]::new(4)
-    $box.Background = B '#2A2A36'   # checker-ish dark so white images stay visible
+    $box.Width = $size; $box.Height = $size; $box.CornerRadius = [Windows.CornerRadius]::new(6)
+    $box.Background = B '#15121A'   # dark so white images stay visible
     if ($file) {
         $img = [Windows.Controls.Image]::new(); $img.Source = Read-Bitmap $file 96; $img.Stretch = 'Uniform'
         $box.Child = $img
@@ -465,34 +808,40 @@ function New-Text($text, $size, $color, $weight = 'Normal') {
     $t
 }
 
+# one element as a tile: preview, name, and where it comes from (pink = changed by you)
 function New-ElemRow($key, $note) {
     $files = @(Get-Current $key)
-    $row = [Windows.Controls.Border]::new()
-    $row.Background = B $(if ($key -eq $script:selKey) { '#33334A' } else { '#1F1F28' })
-    $row.CornerRadius = [Windows.CornerRadius]::new(6); $row.Padding = [Windows.Thickness]::new(8)
-    $row.Margin = [Windows.Thickness]::new(0, 0, 0, 6); $row.Cursor = 'Hand'; $row.Tag = $key
+    $row = [Windows.Controls.Border]::new(); $row.Style = $win.Resources['Tile']
+    $row.Width = 136; $row.Padding = [Windows.Thickness]::new(8, 10, 8, 8); $row.Margin = [Windows.Thickness]::new(0, 0, 10, 10)
+    $row.BorderThickness = [Windows.Thickness]::new(2); $row.Tag = $key
+    $row.BorderBrush = B $(if ($key -eq $script:selKey) { '#FF66AB' } else { '#00000000' })
 
-    $dock = [Windows.Controls.DockPanel]::new()
-    $pv = New-Preview $key $files[0] 40
-    $pv.Margin = [Windows.Thickness]::new(0, 0, 12, 0)
-    [Windows.Controls.DockPanel]::SetDock($pv, 'Left'); [void]$dock.Children.Add($pv)
-
-    $text = [Windows.Controls.StackPanel]::new(); $text.VerticalAlignment = 'Center'
-    [void]$text.Children.Add((New-Text $key 14 '#E8E8F0' 'SemiBold'))
-    $src = if ($note) { New-Text $note 11 '#FFB366' }
-           elseif ($script:over.ContainsKey($key)) { New-Text $script:over[$key].Label 11 '#FF8CC6' }
-           elseif ($files.Count) { New-Text 'from base skin' 11 '#8A8AA0' }
-           else { New-Text 'not in skin (osu! uses its default)' 11 '#5E5E72' }
-    [void]$text.Children.Add($src)
-    [void]$dock.Children.Add($text)
-    $row.Child = $dock
+    $stack = [Windows.Controls.StackPanel]::new()
+    $pv = New-Preview $key $files[0] 60; $pv.HorizontalAlignment = 'Center'; $pv.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
+    [void]$stack.Children.Add($pv)
+    $name = New-Text $key 12 '#F2EEF6' 'SemiBold'; $name.HorizontalAlignment = 'Center'; $name.ToolTip = $key
+    [void]$stack.Children.Add($name)
+    $src = if ($note) { New-Text 'no @2x: blurry in HD' 11 '#FFB366' }
+           elseif ($script:over.ContainsKey($key)) { New-Text $script:over[$key].Label 11 '#FF85BC' }
+           elseif ($files.Count) { New-Text 'base skin' 11 '#8F86A0' }
+           else { New-Text 'osu! default' 11 '#6F6780' }
+    $src.HorizontalAlignment = 'Center'
+    $src.ToolTip = if ($note) { $note } elseif ($files.Count -or $script:over.ContainsKey($key)) { $src.Text } else { "Not in this skin, so osu! uses its own default $key." }
+    [void]$stack.Children.Add($src)
+    $row.Child = $stack
     $row.Add_MouseLeftButtonUp({ param($s) Select-Element $s.Tag })
     $row
 }
 
+function New-TileGrid($keys, $note) {
+    $wp = [Windows.Controls.WrapPanel]::new()
+    foreach ($k in $keys) { [void]$wp.Children.Add((New-ElemRow $k $note)) }
+    $wp
+}
+
 function Show-Category {
     $ElemList.Children.Clear()
-    foreach ($k in $CATALOG[$script:cat]) { [void]$ElemList.Children.Add((New-ElemRow $k)) }
+    [void]$ElemList.Children.Add((New-TileGrid $CATALOG[$script:cat]))
 }
 
 function Show-Candidates {
@@ -506,24 +855,28 @@ function Show-Candidates {
         $files = @(Find-Element $d.FullName $k)
         if (-not $files.Count) { continue }
         $any = $true
-        $row = [Windows.Controls.DockPanel]::new(); $row.Margin = [Windows.Thickness]::new(0, 0, 0, 6)
-        $pv = New-Preview $k $files[0] 36; $pv.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
+        $card = [Windows.Controls.Border]::new(); $card.Style = $win.Resources['Tile']; $card.Cursor = 'Arrow'
+        $card.Padding = [Windows.Thickness]::new(8); $card.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
+        $row = [Windows.Controls.DockPanel]::new()
+        $pv = New-Preview $k $files[0] 40; $pv.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
         [Windows.Controls.DockPanel]::SetDock($pv, 'Left'); [void]$row.Children.Add($pv)
-        $use = [Windows.Controls.Button]::new(); $use.Content = 'Use'; $use.Padding = [Windows.Thickness]::new(12, 4, 12, 4)
-        $use.Tag = @{ Files = $files; Label = "from $($d.Name)"; Dir = $d.FullName }
+        $use = [Windows.Controls.Button]::new(); $use.Content = 'Use'; $use.Padding = [Windows.Thickness]::new(14, 6, 14, 6)
+        $use.Tag = @{ Files = $files; Label = "from $($d.Name)"; Dir = $d.FullName }; $use.ToolTip = "Use $k from this skin"
         $use.Add_Click({ param($s) if ($s.Tag.Dir -eq $script:baseDir) { Reset-Selected } else { Set-Override $script:selKey $s.Tag.Files $s.Tag.Label } })
         [Windows.Controls.DockPanel]::SetDock($use, 'Right'); [void]$row.Children.Add($use)
-        $all = [Windows.Controls.Button]::new(); $all.Content = 'All'; $all.Background = B '#2E2E3A'
-        $all.Padding = [Windows.Thickness]::new(10, 4, 10, 4); $all.Margin = [Windows.Thickness]::new(0, 0, 6, 0)
-        $all.Tag = $d; $all.ToolTip = "Use every $($script:cat) element this skin has"
+        $all = [Windows.Controls.Button]::new(); $all.Content = 'All'; $all.Style = $win.Resources['Ghost']
+        $all.Padding = [Windows.Thickness]::new(12, 6, 12, 6); $all.Margin = [Windows.Thickness]::new(0, 0, 6, 0)
+        $all.Tag = $d; $all.ToolTip = "Use every $($script:cat) element this skin has, not just this one"
         $all.Add_Click({ param($s) Use-Group $s.Tag })
         [Windows.Controls.DockPanel]::SetDock($all, 'Right'); [void]$row.Children.Add($all)
-        $name = New-Text $d.Name 12 $(if ($d.FullName -eq $script:baseDir) { '#FF8CC6' } else { '#C8C8D8' })
+        $isBase = $d.FullName -eq $script:baseDir
+        $name = New-Text $(if ($isBase) { "$($d.Name)  (base)" } else { $d.Name }) 12 $(if ($isBase) { '#FF85BC' } else { '#E6E0EC' })
         $name.VerticalAlignment = 'Center'; $name.ToolTip = $d.Name
         [void]$row.Children.Add($name)
-        [void]$CandList.Children.Add($row)
+        $card.Child = $row
+        [void]$CandList.Children.Add($card)
     }
-    if (-not $any) { [void]$CandList.Children.Add((New-Text 'None of your skins has this one. Import a file instead.' 12 '#8A8AA0')) }
+    if (-not $any) { $t = New-Text 'None of your skins has this one. Use Import file instead.' 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
     $isImage = -not (Test-Sound $k)
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
@@ -543,11 +896,12 @@ function Show-Missing {
             })
         if (-not ($missing.Count + $sdOnly.Count)) { continue }
         $total += $missing.Count; $lowres += $sdOnly.Count
-        $h = New-Text ("{0}: {1} missing, {2} without @2x" -f $g, $missing.Count, $sdOnly.Count) 13 '#C8C8D8' 'SemiBold'
-        $h.Margin = [Windows.Thickness]::new(2, 10, 0, 6)
+        $h = New-Text ("{0}  -  {1} missing, {2} without @2x" -f $g, $missing.Count, $sdOnly.Count) 13 '#CFC8D8' 'SemiBold'
+        $h.Margin = [Windows.Thickness]::new(2, 6, 0, 10)
         [void]$ElemList.Children.Add($h)
-        foreach ($k in $missing) { [void]$ElemList.Children.Add((New-ElemRow $k)) }
-        foreach ($k in $sdOnly) { [void]$ElemList.Children.Add((New-ElemRow $k 'no @2x version: looks blurry on high resolution')) }
+        $grid = New-TileGrid $missing
+        foreach ($k in $sdOnly) { [void]$grid.Children.Add((New-ElemRow $k 'No @2x version: looks blurry on high resolution screens.')) }
+        [void]$ElemList.Children.Add($grid)
     }
     if (-not ($total + $lowres)) { [void]$ElemList.Children.Add((New-Text 'Nothing missing: every element has a file, and every image has @2x.' 13 '#B3FF66')) }
     else { $Status.Text = "$total element(s) missing (osu! fills them from its default skin), $lowres image(s) without @2x. Click one to fix it." }
@@ -607,10 +961,10 @@ function Import-ForSelected {
 function Show-IniForm {
     $script:iniBoxes = @{}
     $IniForm.Children.Clear()
-    [void]$IniForm.Children.Add((New-Text 'Only these common settings are shown. Every other line in skin.ini is kept as it is.' 12 '#8A8AA0'))
+    [void]$IniForm.Children.Add((New-Text 'Only these common settings are shown. Every other line in skin.ini is kept as it is.' 12 '#A79FB3'))
     foreach ($f in $INI_FIELDS) {
         $row = [Windows.Controls.StackPanel]::new(); $row.Orientation = 'Horizontal'; $row.Margin = [Windows.Thickness]::new(0, 10, 0, 0)
-        $lbl = New-Text $f.K 13 '#C8C8D8'; $lbl.Width = 170; $lbl.VerticalAlignment = 'Center'
+        $lbl = New-Text $f.K 13 '#E6E0EC'; $lbl.Width = 170; $lbl.VerticalAlignment = 'Center'
         $box = [Windows.Controls.TextBox]::new(); $box.Width = 240; $box.Tag = $f
         [void]$row.Children.Add($lbl); [void]$row.Children.Add($box)
         if ($f.Color) {
@@ -619,7 +973,7 @@ function Show-IniForm {
             $sw.Add_MouseLeftButtonUp({ param($s) if (Select-Color $s) { $c = Get-Col $s; $s.DataContext.Text = "$($c.R),$($c.G),$($c.B)" } })
             [void]$row.Children.Add($sw)
         }
-        if ($f.Hint) { $h = New-Text $f.Hint 11 '#6E6E85'; $h.VerticalAlignment = 'Center'; $h.Margin = [Windows.Thickness]::new(12, 0, 0, 0); [void]$row.Children.Add($h) }
+        if ($f.Hint) { $h = New-Text $f.Hint 11 '#7E7590'; $h.VerticalAlignment = 'Center'; $h.Margin = [Windows.Thickness]::new(12, 0, 0, 0); [void]$row.Children.Add($h) }
         $box.Add_TextChanged({
                 param($s)
                 $fd = $s.Tag
@@ -732,7 +1086,7 @@ function Add-PreviewImage($img, $x, $y, $k) {
 # redraws the preview from the current elements; the approach circle animates only while the window is active
 function Update-Preview {
     $Preview.Children.Clear(); $script:apScale = $null
-    $k = 0.75; $cx = 95; $cy = 80                # 0.75: a standard 128px hit circle shows at 96px
+    $k = 0.75; $cx = 100; $cy = 95               # 0.75: a standard 128px hit circle shows at 96px
     $combo = Get-Combo1
     $hc = Get-SkinImage 'hitcircle'
     if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo; [void](Add-PreviewImage $hc $cx $cy $k) }
@@ -751,10 +1105,10 @@ function Update-Preview {
         if ($win.IsActive) { Start-PreviewAnim }
     }
     $t = Get-SkinImage 'cursortrail'
-    if ($t) { foreach ($j in 4..1) { $e = Add-PreviewImage $t (225 - $j * 11) (112 - $j * 6) $k; $e.Opacity = 1 - $j * 0.2 } }
+    if ($t) { foreach ($j in 4..1) { $e = Add-PreviewImage $t (230 - $j * 11) (132 - $j * 6) $k; $e.Opacity = 1 - $j * 0.2 } }
     $c = Get-SkinImage 'cursor'
-    if ($c) { [void](Add-PreviewImage $c 225 112 $k) }
-    else { $Preview.Children.Add((New-Text 'cursor: osu! default' 10 '#5E5E72')) | Out-Null }
+    if ($c) { [void](Add-PreviewImage $c 230 132 $k) }
+    else { $n = New-Text 'cursor: osu! default' 10 '#7E7590'; [Windows.Controls.Canvas]::SetLeft($n, 10); [Windows.Controls.Canvas]::SetTop($n, 8); [void]$Preview.Children.Add($n) }
 }
 
 function Start-PreviewAnim {
@@ -826,6 +1180,124 @@ function Export-Osk {
     $Status.Text = "Exported $($dlg.FileName). Double-click it to import into osu!, or share it."
 }
 
+# ---------- AI theme (UI) ----------
+
+$aiFile = Join-Path $PSScriptRoot 'ai.xml'    # provider, server, models and the API key (DPAPI-encrypted by Export-Clixml)
+
+function Read-AiSettings {
+    if (Test-Path -LiteralPath $aiFile) { try { return Import-Clixml -LiteralPath $aiFile } catch {} }
+    @{ Provider = 'local'; Url = 'http://localhost:1234'; Models = @{ local = ''; claude = 'claude-opus-5-5' }; Key = $null }
+}
+
+function Save-AiSettings {
+    $s = $script:ai
+    $s.Provider = $script:aiProv; $s.Url = $AiUrl.Text.Trim().TrimEnd('/'); $s.Models[$script:aiProv] = $AiModel.Text.Trim()
+    $s.Key = if ($AiKey.SecurePassword.Length) { $AiKey.SecurePassword } else { $null }
+    $s | Export-Clixml -LiteralPath $aiFile
+}
+
+function Set-AiProvider {
+    $new = if ($AiClaude.IsChecked) { 'claude' } else { 'local' }
+    if ($script:aiProv -ne $new) { $script:ai.Models[$script:aiProv] = $AiModel.Text.Trim(); $script:aiProv = $new }
+    $AiUrlRow.Visibility = if ($new -eq 'local') { 'Visible' } else { 'Collapsed' }
+    $AiKeyRow.Visibility = if ($new -eq 'claude') { 'Visible' } else { 'Collapsed' }
+    $AiModels.Items.Clear(); $AiModels.Visibility = 'Collapsed'; $AiModel.Text = $script:ai.Models[$new]
+}
+
+function New-AiRequest($method, $path, $body) {
+    if ($script:aiProv -eq 'claude') {
+        $key = [Net.NetworkCredential]::new('', $AiKey.SecurePassword).Password
+        if (-not $key) { $key = $env:ANTHROPIC_API_KEY }
+        if (-not $key) { throw 'Paste your Claude API key first (platform.claude.com, API keys).' }
+        $r = [Net.Http.HttpRequestMessage]::new($method, "https://api.anthropic.com/v1/$path")
+        $r.Headers.Add('x-api-key', $key); $r.Headers.Add('anthropic-version', '2026-10-21')
+        if ($body.fallbacks) { $r.Headers.Add('anthropic-beta', 'server-side-fallback-2026-07-01') }
+    } else {
+        $r = [Net.Http.HttpRequestMessage]::new($method, "$($AiUrl.Text.Trim().TrimEnd('/'))/v1/$path")
+    }
+    if ($body) { $r.Content = [Net.Http.StringContent]::new(($body | ConvertTo-Json -Depth 6), [Text.Encoding]::UTF8, 'application/json') }
+    $r
+}
+
+# one request at a time, polled by a timer so the window never freezes
+function Send-Ai($req, $busy, $done) {
+    if ($script:aiPending) { return }
+    if (-not $script:http) { $script:http = [Net.Http.HttpClient]::new(); $script:http.Timeout = [TimeSpan]::FromMinutes(3) }
+    $script:aiPending = @{ Task = $script:http.SendAsync($req); Done = $done }
+    $AiGo.IsEnabled = $false; $AiRefresh.IsEnabled = $false; $Status.Text = $busy
+    $aiTimer.Start()
+}
+
+function Watch-Ai {
+    $p = $script:aiPending
+    if (-not $p.Task.IsCompleted) { return }
+    $aiTimer.Stop(); $script:aiPending = $null; $AiGo.IsEnabled = $true; $AiRefresh.IsEnabled = $true
+    if ($p.Task.IsCanceled) { $Status.Text = 'The AI took longer than 3 minutes. Try a smaller or faster model.'; return }
+    if ($p.Task.IsFaulted) {
+        $Status.Text = "Couldn't reach the AI: $($p.Task.Exception.GetBaseException().Message)" +
+            $(if ($script:aiProv -eq 'local') { ' Is LM Studio open with its server started?' })
+        return
+    }
+    $res = $p.Task.Result
+    $data = try { $res.Content.ReadAsStringAsync().Result | ConvertFrom-Json } catch { $null }
+    if (-not $res.IsSuccessStatusCode) {
+        $msg = if ($data.error.message) { $data.error.message } elseif ($data.error) { "$($data.error)" } else { $res.ReasonPhrase }
+        $Status.Text = "AI error ($([int]$res.StatusCode)): $msg"; return
+    }
+    try { & $p.Done $data } catch { $Status.Text = "$($_.Exception.Message)" }
+}
+
+function Get-AiModels {
+    Send-Ai (New-AiRequest ([Net.Http.HttpMethod]::Get) 'models?limit=100' $null) 'Loading models...' {
+        param($d)
+        $ids = @($d.data | ForEach-Object { $_.id })
+        $AiModels.Items.Clear(); foreach ($i in $ids) { [void]$AiModels.Items.Add($i) }
+        if ($ids.Count -and $ids -notcontains $AiModel.Text) { $AiModel.Text = $(if ($ids -contains 'claude-opus-5-5') { 'claude-opus-5-5' } else { $ids[0] }) }
+        $AiModels.Visibility = if ($ids.Count -gt 1) { 'Visible' } else { 'Collapsed' }
+        $Status.Text = if ($ids.Count) { "$($ids.Count) model(s) found." } else { 'No models found. In LM Studio, download and load a model first.' }
+        Save-AiSettings
+    }
+}
+
+function Invoke-AiTheme {
+    $model = $AiModel.Text.Trim()
+    if (-not $model) { $Status.Text = 'Pick a model first: click Load list.'; return }
+    if (-not $AiPrompt.Text.Trim()) { $Status.Text = 'Describe the theme you want first, e.g. "sakura at dusk, soft pink".'; [void]$AiPrompt.Focus(); return }
+    Save-AiSettings
+    $user = "Theme: $($AiPrompt.Text.Trim())`nInstalled skins: " + (($script:skinDirs | ForEach-Object Name) -join ' | ')
+    if ($script:aiProv -eq 'claude') {
+        $body = @{ model = $model; max_tokens = 16000; system = $AI_SYSTEM; messages = @(@{ role = 'user'; content = $user }) }
+        # if a safety check declines, the API retries on a suitable fallback model instead of failing
+        if ($model -in 'claude-fable-5-2', 'claude-fable-5-1', 'claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5') { $body.fallbacks = 'default' }
+        $script:aiRead = {
+            param($d)
+            if ($d.stop_reason -eq 'refusal') { throw 'The model declined this request. Try different wording.' }
+            (@($d.content) | Where-Object { $_.type -eq 'text' } | ForEach-Object { $_.text }) -join ''
+        }
+        $req = New-AiRequest ([Net.Http.HttpMethod]::Post) 'messages' $body
+    } else {
+        $body = @{ model = $model; messages = @(@{ role = 'system'; content = $AI_SYSTEM }, @{ role = 'user'; content = $user }) }
+        $script:aiRead = { param($d) $d.choices[0].message.content }
+        $req = New-AiRequest ([Net.Http.HttpMethod]::Post) 'chat/completions' $body
+    }
+    Send-Ai $req "Asking $model for a theme... (local models can take a minute)" { param($d) Use-AiTheme (ConvertFrom-AiTheme (& $script:aiRead $d)) }
+}
+
+function Use-AiTheme($t) {
+    $map = @{ cursor_fill = $CurFill; cursor_border = $CurBorder; circle_ring = $HcRing; approach = $HcApproach; number_fill = $NumFill; number_outline = $NumOutline }
+    foreach ($k in $map.Keys) { if ($t[$k]) { Set-Swatch $map[$k] $t[$k] } }
+    for ($i = 1; $i -le 8; $i++) { Set-Ini 'Colours' "Combo$i" $(if ($i -le $t.Combo.Count) { ConvertTo-Rgb $t.Combo[$i - 1] } else { '' }) }
+    if ($t.slider_border) { Set-Ini 'Colours' 'SliderBorder' (ConvertTo-Rgb $t.slider_border) }
+    if ($t.Name) { Set-Ini 'General' 'Name' $t.Name; $NewName.Text = $t.Name }
+    Update-IniForm
+    Invoke-CursorGen; Invoke-CircleGen; Invoke-NumberGen
+    $note = ''
+    $skin = $script:skinDirs | Where-Object { $_.Name -eq $t.SoundsFrom } | Select-Object -First 1
+    if ($skin) { $old = $script:cat; $script:cat = 'Hitsounds'; Use-Group $skin; $script:cat = $old; $note = " Hitsounds from $($skin.Name)." }
+    Update-All
+    $Status.Text = "Theme '$($t.Name)' applied: combo colours, cursor, hit circles and numbers.$note Tweak anything, then save."
+}
+
 function Find-SkinsRoot {
     $saved = if (Test-Path -LiteralPath $settingsFile) { Get-Content -LiteralPath $settingsFile -TotalCount 1 }
     foreach ($p in $saved, (Join-Path (Split-Path $PSScriptRoot) 'Skins'), (Join-Path $env:LOCALAPPDATA 'osu!\Skins')) {
@@ -844,7 +1316,9 @@ try {
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
         'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'CurTrail', 'CurGo',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
-        'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview') {
+        'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
+        'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
+        'StartList', 'SkinSearch', 'SkinCount') {
         Set-Variable -Name $n -Value $win.FindName($n)
     }
     $win.Dispatcher.Add_UnhandledException({ param($s, $e) $Status.Text = "Error: $($e.Exception.Message)"; $e.Handled = $true })
@@ -869,26 +1343,39 @@ try {
         $rb.Add_Checked({ param($s) $script:cat = $s.Tag; $script:view = 'cat'; Show-List })
         [void]$CatPanel.Children.Add($rb)
     }
-    $miss = [Windows.Controls.RadioButton]::new(); $miss.GroupName = 'cat'; $miss.Margin = [Windows.Thickness]::new(12, 0, 6, 6)
+    $miss = [Windows.Controls.RadioButton]::new(); $miss.GroupName = 'cat'; $miss.Margin = [Windows.Thickness]::new(14, 0, 6, 8)
     $miss.Content = 'Missing parts'; $miss.ToolTip = 'Elements this skin lacks, and images without an HD (@2x) version'
     $miss.Add_Checked({ $script:view = 'missing'; Show-List })
     [void]$CatPanel.Children.Add($miss)
-    $blank = [Windows.Controls.RadioButton]::new(); $blank.Style = $win.Resources['SkinItem']; $blank.GroupName = 'base'
-    $blank.Content = '(blank: start from osu! default)'; $blank.Tag = ''
-    $starter = [Windows.Controls.RadioButton]::new(); $starter.Style = $win.Resources['SkinItem']; $starter.GroupName = 'base'
-    $starter.Content = '(starter template: generated basics)'; $starter.Tag = 'starter'
-    $starter.ToolTip = 'Blank skin with a generated cursor, hit circles and numbers to build on'
-    [void]$SkinList.Children.Add($starter)
-    [void]$SkinList.Children.Add($blank)
+    # "start fresh" choices: icon, title and a one-line explanation, in the same radio group as the skins
+    $starter = $null; $blank = $null
+    foreach ($o in @(@{ I = 0xE734; T = 'Starter template'; S = 'Generated cursor, circles, numbers'; Tag = 'starter' },
+                     @{ I = 0xE7C3; T = 'Blank'; S = "Everything uses osu!'s default"; Tag = '' })) {
+        $rb = [Windows.Controls.RadioButton]::new(); $rb.Style = $win.Resources['SkinItem']; $rb.GroupName = 'base'; $rb.Tag = $o.Tag
+        $sp = [Windows.Controls.StackPanel]::new(); $sp.Orientation = 'Horizontal'
+        $ic = [Windows.Controls.TextBlock]::new(); $ic.Style = $win.Resources['Icon']; $ic.Text = [string][char]$o.I; $ic.Foreground = B '#FF66AB'; $ic.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
+        $tx = [Windows.Controls.StackPanel]::new()
+        $t1 = [Windows.Controls.TextBlock]::new(); $t1.Text = $o.T; $t1.FontWeight = 'SemiBold'
+        $t2 = New-Text $o.S 11 '#8F86A0'
+        [void]$tx.Children.Add($t1); [void]$tx.Children.Add($t2); [void]$sp.Children.Add($ic); [void]$sp.Children.Add($tx)
+        $rb.Content = $sp
+        [void]$StartList.Children.Add($rb)
+        if ($o.Tag) { $starter = $rb } else { $blank = $rb }
+    }
     foreach ($d in $script:skinDirs) {
         $rb = [Windows.Controls.RadioButton]::new(); $rb.Style = $win.Resources['SkinItem']; $rb.GroupName = 'base'
         $t = [Windows.Controls.TextBlock]::new(); $t.Text = $d.Name; $t.TextTrimming = 'CharacterEllipsis'   # colour inherits from the item
         $rb.Content = $t; $rb.ToolTip = $d.Name; $rb.Tag = $d.FullName
         [void]$SkinList.Children.Add($rb)
     }
-    foreach ($rb in $SkinList.Children) {
+    $SkinCount.Text = "YOUR SKINS ($($script:skinDirs.Count))"
+    foreach ($rb in @($StartList.Children) + @($SkinList.Children)) {
         $rb.Add_Checked({ param($s) if ($s.Tag -eq 'starter') { Use-StarterTemplate } else { Set-Base $(if ($s.Tag) { $s.Tag } else { $null }) } })
     }
+    $SkinSearch.Add_TextChanged({
+            $q = $SkinSearch.Text.Trim()
+            foreach ($rb in $SkinList.Children) { $rb.Visibility = if (-not $q -or $rb.ToolTip -like "*$q*") { 'Visible' } else { 'Collapsed' } }
+        })
 
     foreach ($s in $CurFill, $CurBorder, $HcRing, $HcApproach, $NumFill, $NumOutline, $TintColor) {
         Set-Swatch $s $s.Tag
@@ -898,6 +1385,17 @@ try {
     $HcGo.Add_Click({ Invoke-CircleGen })
     $NumGo.Add_Click({ Invoke-NumberGen })
     $TintGo.Add_Click({ Invoke-Tint })
+
+    Add-Type -AssemblyName System.Net.Http
+    $aiTimer = [Windows.Threading.DispatcherTimer]::new(); $aiTimer.Interval = [TimeSpan]::FromMilliseconds(250); $aiTimer.Add_Tick({ Watch-Ai })
+    $script:ai = Read-AiSettings; $script:aiProv = $script:ai.Provider
+    $AiUrl.Text = $script:ai.Url
+    if ($script:ai.Key) { $AiKey.Password = [Net.NetworkCredential]::new('', $script:ai.Key).Password }
+    if ($script:aiProv -eq 'claude') { $AiClaude.IsChecked = $true }
+    Set-AiProvider
+    $AiLocal.Add_Checked({ Set-AiProvider }); $AiClaude.Add_Checked({ Set-AiProvider })
+    $AiRefresh.Add_Click({ Get-AiModels })
+    $AiGo.Add_Click({ Invoke-AiTheme })
     $ImportBtn.Add_Click({ Import-ForSelected })
     $ResetBtn.Add_Click({ Reset-Selected })
     $SaveNew.Add_Click({ Save-NewSkin })
@@ -905,6 +1403,12 @@ try {
     $ExportOsk.Add_Click({ Export-Osk })
     $win.Add_Activated({ Start-PreviewAnim })
     $win.Add_Deactivated({ Stop-PreviewAnim })   # no animation while you're in osu!, so it costs nothing in the background
+    $AiModels.Add_SelectionChanged({ if ($AiModels.SelectedItem) { $AiModel.Text = $AiModels.SelectedItem; $AiModels.Visibility = 'Collapsed' } })
+    $win.Add_KeyDown({
+            param($s, $e)
+            if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin }
+        })
+    $win.Add_SourceInitialized({ try { [Px]::DarkTitle([Windows.Interop.WindowInteropHelper]::new($win).Handle, 0x001C1417) } catch {} })
     $win.Add_Closed({ $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
 
     Show-IniForm

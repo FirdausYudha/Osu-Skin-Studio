@@ -7,10 +7,18 @@ It's a separate window that only reads and writes files in your Skins folder. It
 ## Features
 
 **Mix & match**
-- Choose a base skin, or start blank from osu!'s default.
+- Choose a base skin (with search), start blank from osu!'s default, or use the starter template (generated cursor, hit circles and numbers).
 - About 110 elements in 8 groups: hitsounds, game sounds, menu sounds, circles, cursor, judgements, numbers and interface.
-- Select an element to see every installed skin that has it, with sound previews and thumbnails. Click **Use** to take it.
+- Select an element to see every installed skin that has it, with sound previews and thumbnails. Click **Use** to take it, or **All** to take the whole group from that skin.
 - **Import file...** to use your own `.wav` / `.ogg` / `.mp3` or `.png`.
+- **Missing parts** lists elements the skin lacks and images without an `@2x` version. Click one to fix it.
+- **Live preview**: hit circle in your combo colour, number, animated approach circle, and cursor with trail. The animation pauses when the window is in the background.
+
+**AI theme** (optional)
+- Describe a look ("deep ocean at night, neon cyan"). The AI picks combo, cursor, hit circle, number and slider colours, plus hitsounds from one of your skins, then everything is generated.
+- **Local**: any model in [LM Studio](https://lmstudio.ai) or Ollama. Start LM Studio's server (Developer tab), click **Load list**, pick a model. Free, and nothing leaves your PC.
+- **Claude API**: paste an API key from platform.claude.com (or set `ANTHROPIC_API_KEY`). Each theme is one small paid request. Your theme text and skin names are sent to Anthropic.
+- Settings are saved in `ai.xml` next to the script. The key is encrypted for your Windows account only, and the file is never committed.
 
 **Designer**
 - **Cursor**: fill and border colour, size, glow, and an optional matching trail.
@@ -24,7 +32,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - Every other line in the file is kept as it is.
 
 **Save**
-- **Save as new skin**: creates a new folder in Skins. The base skin isn't changed.
+- **Save as new skin** (Ctrl+S): creates a new folder in Skins. The base skin isn't changed.
 - **Overwrite base**: changes the installed skin itself, after saving a backup zip in `backups/`.
 - **Export .osk**: makes a file you can share. Double-clicking it imports it into osu!.
 
@@ -45,7 +53,7 @@ If Windows blocks the script after downloading, right-click `skin-studio.ps1`, o
 ```
 powershell -STA -ExecutionPolicy Bypass -File skin-studio.ps1 -SelfTest
 ```
-This checks the skin.ini editing, element lookup and skin building without opening the window.
+This checks the skin.ini editing, element lookup, skin building and AI reply parsing without opening the window.
 
 ## Disclaimer
 
