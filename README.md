@@ -12,7 +12,9 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - Choose a base skin (with search), start blank from osu!'s default, or use the starter template (generated cursor, hit circles and numbers).
 - About 110 elements in 8 groups: hitsounds, game sounds, menu sounds, circles, cursor, judgements, numbers and interface.
 - Select an element to see every installed skin that has it, with sound previews and thumbnails. Click **Use** to take it, or **All** to take the whole group from that skin.
-- **Import file...** to use your own `.wav` / `.ogg` / `.mp3` or `.png`.
+- **Import** to use your own `.wav` / `.ogg` / `.mp3` or `.png`.
+- **Empty** hides any element in game (blank image or silent sound), e.g. no cursor trail, no 300s, no hit lighting, muted clap.
+- Includes the HP bar parts and the key overlay on the right side of the screen (`inputoverlay-key`, `inputoverlay-background`; its text colour is in skin.ini).
 - **Missing parts** lists elements the skin lacks and images without an `@2x` version. Click one to fix it.
 - **Live preview**: hit circle in your combo colour, number, animated approach circle, and cursor with trail. The animation pauses when the window is in the background.
 
@@ -23,8 +25,10 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - Settings are saved in `ai.xml` next to the script. The key is encrypted for your Windows account only, and the file is never committed.
 
 **Designer**
-- **Cursor**: fill and border colour, size, glow, and an optional matching trail.
+- **Cursor**: fill and border colour, size, glow, and a trail that is matching, none, or kept as it is.
 - **Hit circles**: a white circle (osu! tints it with your combo colours), a coloured ring, and an approach circle.
+- **Instafade**: circles disappear the instant you hit them, with no fade or grow. The circle is drawn into the number images, so every circle uses Combo1 and combos above 9 show only their last digit.
+- **Hide in game**: hide the HP bar in one click.
 - **Numbers**: hit circle and score numbers drawn in any font on your PC, with fill and outline colours.
 - **Recolor**: tint any image element (judgements, spinner, scorebar...).
 - Images are saved at `@2x` with a matching standard-size copy.

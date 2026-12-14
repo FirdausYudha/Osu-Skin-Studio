@@ -41,7 +41,8 @@ $CATALOG = [ordered]@{
     'Judgements'  = 'hit0', 'hit50', 'hit100', 'hit100k', 'hit300', 'hit300k', 'hit300g'
     'Numbers'     = @(0..9 | ForEach-Object { "default-$_" }) + @(0..9 | ForEach-Object { "score-$_" }) +
                     'score-x', 'score-percent', 'score-comma', 'score-dot'
-    'Interface'   = 'scorebar-bg', 'scorebar-colour', 'play-skip', 'play-unranked', 'play-warningarrow',
+    'Interface'   = 'scorebar-bg', 'scorebar-colour', 'scorebar-ki', 'scorebar-kidanger', 'scorebar-kidanger2', 'scorebar-marker',
+                    'inputoverlay-key', 'inputoverlay-background', 'play-skip', 'play-unranked', 'play-warningarrow',
                     'spinner-circle', 'spinner-background', 'spinner-approachcircle', 'spinner-clear', 'spinner-spin',
                     'count1', 'count2', 'count3', 'go', 'ready', 'section-pass', 'section-fail',
                     'pause-overlay', 'fail-background', 'ranking-panel', 'menu-back', 'menu-background', 'welcome_text'
@@ -57,8 +58,14 @@ $INI_FIELDS = @(
     @{ K = 'Combo1'; S = 'Colours'; Color = $true }, @{ K = 'Combo2'; S = 'Colours'; Color = $true },
     @{ K = 'Combo3'; S = 'Colours'; Color = $true }, @{ K = 'Combo4'; S = 'Colours'; Color = $true },
     @{ K = 'SliderBorder'; S = 'Colours'; Color = $true },
-    @{ K = 'SliderTrackOverride'; S = 'Colours'; Color = $true; Hint = 'empty = use combo colour' }
+    @{ K = 'SliderTrackOverride'; S = 'Colours'; Color = $true; Hint = 'empty = use combo colour' },
+    @{ K = 'InputOverlayText'; S = 'Colours'; Color = $true; Hint = 'K1 K2 M1 M2 key counter text' }
 )
+$HP_BAR = 'scorebar-bg', 'scorebar-colour', 'scorebar-ki', 'scorebar-kidanger', 'scorebar-kidanger2', 'scorebar-marker'
+
+# a 44-byte WAV with no samples: osu! plays nothing (a missing file would play its default instead)
+$SILENT_WAV = [byte[]](0x52, 0x49, 0x46, 0x46, 36, 0, 0, 0, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D, 0x74, 0x20, 16, 0, 0, 0, 1, 0, 1, 0,
+    0x44, 0xAC, 0, 0, 0x88, 0x58, 1, 0, 2, 0, 16, 0, 0x64, 0x61, 0x74, 0x61, 0, 0, 0, 0)
 $TEMPLATE_INI = '[General]', 'Name: My Skin', 'Author: ', 'Version: 2.7', 'CursorCentre: 1', '',
                 '[Colours]', 'Combo1: 255,102,170', 'Combo2: 102,204,255', 'Combo3: 179,255,102', 'Combo4: 255,217,102', ''
 
@@ -183,6 +190,12 @@ function New-Canvas([int]$__cw, [int]$__ch, [scriptblock]$__draw) {
     $__rt.Render($__dv); $__rt.Freeze(); $__rt
 }
 
+# files that make an element show or play nothing in game: a blank image pair or a silent wav
+function New-EmptyElement($key) {
+    if (Test-Sound $key) { $p = Join-Path (New-WorkDir) "$key.wav"; [IO.File]::WriteAllBytes($p, $SILENT_WAV); return @($p) }
+    Save-Pair (New-Canvas 2 2 { param($dc) }) $key
+}
+
 function New-Brush($color) { [Windows.Media.SolidColorBrush]::new($color) }
 function New-Argb($a, $c) { [Windows.Media.Color]::FromArgb($a, $c.R, $c.G, $c.B) }
 
@@ -255,8 +268,13 @@ if ($SelfTest) {
     $script:baseDir = $base; $script:work = Join-Path $t 'work'
     $script:over['cursor'] = @{ Files = (Save-Pair (New-Canvas 64 64 { param($dc) }) 'cursor'); Label = 'test' }
     $script:over['hit300'] = @{ Files = (Save-Pair (New-Canvas 64 64 { param($dc) }) 'hit300'); Label = 'test' }
+    'snd' | Set-Content -LiteralPath (Join-Path $base 'drum-hitclap.ogg')
+    $script:over['drum-hitclap'] = @{ Files = (New-EmptyElement 'drum-hitclap'); Label = 'test' }
+    $script:over['scorebar-bg'] = @{ Files = (New-EmptyElement 'scorebar-bg'); Label = 'test' }
     Build-Skin $out
     Assert ((Get-Item -LiteralPath (Join-Path $out 'cursor@2x.png')).Length -gt 10) 'override replaces file'
+    Assert ((Get-Item -LiteralPath (Join-Path $out 'drum-hitclap.wav')).Length -eq 44 -and -not [IO.File]::Exists((Join-Path $out 'drum-hitclap.ogg'))) 'empty sound replaces the ogg'
+    Assert ((Read-Bitmap (Join-Path $out 'scorebar-bg@2x.png')).PixelWidth -eq 2 -and [IO.File]::Exists((Join-Path $out 'scorebar-bg.png'))) 'empty image pair'
     Assert ([IO.File]::Exists((Join-Path $out 'normal-hitclap.ogg'))) 'base files copied'
     Assert (-not [IO.File]::Exists((Join-Path $out 'hit300-0.png'))) 'animated frames removed'
     Assert ((Get-Content -LiteralPath (Join-Path $out 'skin.ini')) -contains 'Author: me') 'skin.ini written'
@@ -651,7 +669,12 @@ $xaml = @'
         </StackPanel>
         <DockPanel><TextBlock Text="Size" Style="{StaticResource FieldLabel}"/><Slider x:Name="CurSize" Minimum="16" Maximum="40" Value="28"/></DockPanel>
         <CheckBox x:Name="CurGlow" Content="Glow" IsChecked="True"/>
-        <CheckBox x:Name="CurTrail" Content="Also make a matching cursor trail" IsChecked="True"/>
+        <TextBlock Text="Cursor trail" Style="{StaticResource Hint}" Margin="0,12,0,6"/>
+        <WrapPanel>
+         <RadioButton x:Name="TrailMatch" GroupName="trail" Content="Matching" IsChecked="True" ToolTip="Make a trail in the cursor colour"/>
+         <RadioButton x:Name="TrailNone" GroupName="trail" Content="None" ToolTip="No trail at all"/>
+         <RadioButton x:Name="TrailKeep" GroupName="trail" Content="Keep" ToolTip="Leave the current trail as it is"/>
+        </WrapPanel>
         <Button x:Name="CurGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
@@ -665,6 +688,8 @@ $xaml = @'
          <TextBlock Text="Approach" Style="{StaticResource FieldLabel}" Width="62"/><Border x:Name="HcApproach" Style="{StaticResource Swatch}" Tag="#FFFFFF"/>
         </StackPanel>
         <DockPanel><TextBlock Text="Ring width" Style="{StaticResource FieldLabel}"/><Slider x:Name="HcWidth" Minimum="4" Maximum="30" Value="14"/></DockPanel>
+        <CheckBox x:Name="HcInstafade" Content="Instafade: gone the moment you hit"
+                  ToolTip="The circle is drawn inside the number images, which osu! removes instantly on hit, so there is no fade or grow effect. Limits: every circle uses your Combo1 colour, and combos above 9 show only their last digit. Uses the font and colours from the Numbers card."/>
         <Button x:Name="HcGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
@@ -694,6 +719,13 @@ $xaml = @'
         <Button x:Name="TintGo" Content="Recolor &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
+      <Border Style="{StaticResource Card}">
+       <StackPanel>
+        <TextBlock Text="Hide in game" Style="{StaticResource CardTitle}"/>
+        <TextBlock Style="{StaticResource Hint}" Text="Makes parts empty so osu! shows nothing there. To hide anything else (trail, 300s, hit lighting...), select it in Elements and click Empty."/>
+        <Button x:Name="HideHp" Style="{StaticResource Ghost}" Content="Hide HP bar" Margin="0,14,0,0" HorizontalAlignment="Left"/>
+       </StackPanel>
+      </Border>
      </WrapPanel>
     </ScrollViewer>
     <ScrollViewer x:Name="IniPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
@@ -715,7 +747,11 @@ $xaml = @'
       <TextBlock x:Name="SelTitle" Text="Nothing selected" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       <StackPanel Orientation="Horizontal" Margin="0,10,0,12">
        <Button x:Name="ImportBtn" Style="{StaticResource Ghost}" Margin="0,0,8,0" Padding="12,7" IsEnabled="False" ToolTip="Use a png / wav / ogg / mp3 from your PC">
-        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8E5;" FontSize="12"/><TextBlock Text="Import file..."/></StackPanel>
+        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8E5;" FontSize="12"/><TextBlock Text="Import"/></StackPanel>
+       </Button>
+       <Button x:Name="EmptyBtn" Style="{StaticResource Ghost}" Margin="0,0,8,0" Padding="12,7" IsEnabled="False"
+               ToolTip="Hide it in game: uses a blank image or a silent sound, so osu! shows or plays nothing (not even its own default)">
+        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE894;" FontSize="12"/><TextBlock Text="Empty"/></StackPanel>
        </Button>
        <Button x:Name="ResetBtn" Style="{StaticResource Ghost}" Padding="12,7" IsEnabled="False" ToolTip="Go back to what the base skin has">
         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7A7;" FontSize="12"/><TextBlock Text="Reset"/></StackPanel>
@@ -848,7 +884,7 @@ function Show-Candidates {
     $CandList.Children.Clear()
     $k = $script:selKey
     $SelTitle.Text = $k
-    $ImportBtn.IsEnabled = $true
+    $ImportBtn.IsEnabled = $true; $EmptyBtn.IsEnabled = $true
     $ResetBtn.IsEnabled = $script:over.ContainsKey($k)
     $any = $false
     foreach ($d in $script:skinDirs) {
@@ -876,7 +912,7 @@ function Show-Candidates {
         $card.Child = $row
         [void]$CandList.Children.Add($card)
     }
-    if (-not $any) { $t = New-Text 'None of your skins has this one. Use Import file instead.' 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
+    if (-not $any) { $t = New-Text 'None of your skins has this one. Use Import, or Empty to hide it.' 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
     $isImage = -not (Test-Sound $k)
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
@@ -1017,9 +1053,12 @@ function Invoke-CursorGen {
     }
     $CurPrev.Source = $img
     Set-Override 'cursor' (Save-Pair $img 'cursor') 'generated in Designer' -Quiet
-    if ($CurTrail.IsChecked) {
+    if ($TrailMatch.IsChecked) {
         $t = New-Canvas 128 128 { param($dc) $dc.DrawEllipse((New-Brush (New-Argb 170 $fill)), $null, $c, $r * 0.55, $r * 0.55) }
         Set-Override 'cursortrail' (Save-Pair $t 'cursortrail') 'generated in Designer' -Quiet
+    } elseif ($TrailNone.IsChecked) {
+        Set-Override 'cursortrail' (New-EmptyElement 'cursortrail') 'no trail' -Quiet
+        Set-Override 'cursormiddle' (New-EmptyElement 'cursormiddle') 'no trail' -Quiet
     }
     Set-Ini 'General' 'CursorCentre' '1'; Update-IniForm; Update-All
 }
@@ -1030,29 +1069,73 @@ function Get-Combo1 {
     catch { [Windows.Media.Color]::FromRgb(255, 102, 170) }   # missing or malformed in skin.ini
 }
 
-function Invoke-CircleGen {
-    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $ap = Get-Col $HcApproach; $c = [Windows.Point]::new(128, 128)
-    $white = [Windows.Media.RadialGradientBrush]::new([Windows.Media.Colors]::White, [Windows.Media.Color]::FromRgb(208, 208, 214))
-    $circle = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($white, $null, $c, 118, 118) }
-    $overlay = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ring), $w), $c, 118 - $w / 2, 118 - $w / 2) }
-    $approach = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ap), 7), $c, 124, 124) }
-    $combo = Get-Combo1
-    $HcPrev.Source = New-Canvas 256 256 {
+# the hit circle as it looks in game: Combo1 colour plus the ring (256px = @2x size)
+function New-ColoredCircle {
+    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $combo = Get-Combo1; $c = [Windows.Point]::new(128, 128)
+    $dark = [Windows.Media.Color]::FromRgb([byte]($combo.R * 0.8), [byte]($combo.G * 0.8), [byte]($combo.B * 0.8))
+    New-Canvas 256 256 {
         param($dc)
-        $dc.DrawEllipse([Windows.Media.RadialGradientBrush]::new((New-Argb 255 $combo), [Windows.Media.Color]::FromRgb([byte]($combo.R * 0.8), [byte]($combo.G * 0.8), [byte]($combo.B * 0.8))), $null, $c, 118, 118)
+        $dc.DrawEllipse([Windows.Media.RadialGradientBrush]::new((New-Argb 255 $combo), $dark), $null, $c, 118, 118)
         $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ring), $w), $c, 118 - $w / 2, 118 - $w / 2)
     }
-    Set-Override 'hitcircle' (Save-Pair $circle 'hitcircle') 'generated in Designer' -Quiet
-    Set-Override 'hitcircleoverlay' (Save-Pair $overlay 'hitcircleoverlay') 'generated in Designer' -Quiet
+}
+
+# default-0..9: plain digits, or for instafade the whole circle with the digit on it.
+# osu! draws these numbers at 0.8 scale and removes them the instant a circle is hit, hence the 320px canvas (320 * 0.8 = 256).
+function Set-HitNumbers {
+    $font = $NumFont.Text.Trim(); if (-not $font) { $font = 'Segoe UI' }
+    $fill = Get-Col $NumFill; $edge = Get-Col $NumOutline
+    $insta = [bool]$HcInstafade.IsChecked
+    if ($insta) { $circle = New-ColoredCircle }
+    foreach ($i in 0..9) {
+        $g = New-Glyph "$i" $font 64 $fill $edge
+        $img = if ($insta) {
+            New-Canvas 320 320 {
+                param($dc)
+                $dc.DrawImage($circle, [Windows.Rect]::new(32, 32, 256, 256))
+                $dc.DrawImage($g, [Windows.Rect]::new(160 - $g.PixelWidth / 2, 160 - $g.PixelHeight / 2, $g.PixelWidth, $g.PixelHeight))
+            }
+        } else { $g }
+        Set-Override "default-$i" (Save-Pair $img "default-$i") $(if ($insta) { 'instafade' } else { "generated ($font)" }) -Quiet
+    }
+    Set-Ini 'Fonts' 'HitCirclePrefix' ''                                      # our files are default-N in the skin root
+    Set-Ini 'Fonts' 'HitCircleOverlap' $(if ($insta) { '160' } else { '' })   # instafade: digits stack exactly, the last one covers the rest
+}
+
+function Invoke-CircleGen {
+    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $ap = Get-Col $HcApproach; $c = [Windows.Point]::new(128, 128)
+    $approach = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ap), 7), $c, 124, 124) }
+    $HcPrev.Source = New-ColoredCircle
+    $heads = 'hitcircle', 'hitcircleoverlay', 'sliderstartcircle', 'sliderstartcircleoverlay'
+    if ($HcInstafade.IsChecked) {
+        foreach ($k in $heads) { Set-Override $k (New-EmptyElement $k) 'instafade (empty)' -Quiet }
+        Set-HitNumbers
+    } else {
+        $white = [Windows.Media.RadialGradientBrush]::new([Windows.Media.Colors]::White, [Windows.Media.Color]::FromRgb(208, 208, 214))
+        $circle = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($white, $null, $c, 118, 118) }
+        $overlay = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ring), $w), $c, 118 - $w / 2, 118 - $w / 2) }
+        foreach ($k in $heads) { if ($script:over[$k].Label -like 'instafade*') { [void]$script:over.Remove($k) } }
+        Set-Override 'hitcircle' (Save-Pair $circle 'hitcircle') 'generated in Designer' -Quiet
+        Set-Override 'hitcircleoverlay' (Save-Pair $overlay 'hitcircleoverlay') 'generated in Designer' -Quiet
+        if ($script:over['default-1'].Label -eq 'instafade') { Set-HitNumbers; Update-IniForm }   # back to plain digits
+    }
     Set-Override 'approachcircle' (Save-Pair $approach 'approachcircle') 'generated in Designer' -Quiet
     Update-All
+}
+
+# one click: every HP bar part becomes empty
+function Hide-HpBar {
+    foreach ($k in $HP_BAR) { Set-Override $k (New-EmptyElement $k) 'hidden' -Quiet }
+    Update-All
+    $Status.Text = 'HP bar hidden. Reset its parts in Elements > Interface to bring it back.'
 }
 
 function Invoke-NumberGen {
     $font = $NumFont.Text.Trim(); if (-not $font) { $font = 'Segoe UI' }
     $fill = Get-Col $NumFill; $edge = Get-Col $NumOutline
-    if ($NumDefault.IsChecked) { foreach ($i in 0..9) { Set-Override "default-$i" (Save-Pair (New-Glyph "$i" $font 64 $fill $edge) "default-$i") "generated ($font)" -Quiet } }
+    if ($NumDefault.IsChecked) { Set-HitNumbers }
     if ($NumScore.IsChecked) {
+        Set-Ini 'Fonts' 'ScorePrefix' ''
         $chars = [ordered]@{ 'score-x' = 'x'; 'score-percent' = '%'; 'score-comma' = ','; 'score-dot' = '.' }
         foreach ($i in 0..9) { $chars["score-$i"] = "$i" }
         foreach ($k in $chars.Keys) { Set-Override $k (Save-Pair (New-Glyph $chars[$k] $font 56 $fill $edge) $k) "generated ($font)" -Quiet }
@@ -1095,7 +1178,8 @@ function Update-Preview {
         $el.Stroke = [Windows.Media.Brushes]::White; $el.StrokeThickness = 6
         [Windows.Controls.Canvas]::SetLeft($el, $cx - 46); [Windows.Controls.Canvas]::SetTop($el, $cy - 46); [void]$Preview.Children.Add($el)
     }
-    foreach ($key in 'hitcircleoverlay', 'default-1') { $i = Get-SkinImage $key; if ($i) { [void](Add-PreviewImage $i $cx $cy $k) } }
+    $i = Get-SkinImage 'hitcircleoverlay'; if ($i) { [void](Add-PreviewImage $i $cx $cy $k) }
+    $i = Get-SkinImage 'default-1'; if ($i) { [void](Add-PreviewImage $i $cx $cy ($k * 0.8)) }   # osu! draws hit circle numbers at 0.8 scale
     $ap = Get-SkinImage 'approachcircle'
     if ($ap) {
         $ap.Bmp = Get-Tinted $ap.Bmp $combo
@@ -1314,7 +1398,7 @@ try {
     (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'CurTrail', 'CurGo',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'EmptyBtn', 'HideHp',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -1398,6 +1482,8 @@ try {
     $AiGo.Add_Click({ Invoke-AiTheme })
     $ImportBtn.Add_Click({ Import-ForSelected })
     $ResetBtn.Add_Click({ Reset-Selected })
+    $EmptyBtn.Add_Click({ Set-Override $script:selKey (New-EmptyElement $script:selKey) 'empty (hidden)' })
+    $HideHp.Add_Click({ Hide-HpBar })
     $SaveNew.Add_Click({ Save-NewSkin })
     $Overwrite.Add_Click({ Save-OverBase })
     $ExportOsk.Add_Click({ Export-Osk })
