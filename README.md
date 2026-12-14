@@ -53,7 +53,7 @@ Windows 10 or 11. Nothing to install: it uses the PowerShell 5.1 and WPF that co
 
 1. Download or clone this repo anywhere. Inside your osu! folder works too.
 2. Double-click `skin-studio.bat`.
-3. It finds your Skins folder automatically (next to the script or in `%LOCALAPPDATA%\osu!\Skins`). If it can't, it asks you once and saves the answer in `settings.txt`.
+3. It finds your Skins folder automatically (next to the script or in `%LOCALAPPDATA%\osu!\Skins`). If it can't, it asks you once and saves the answer in `settings.txt`. To use another one, click **Folder** next to "Your skins".
 
 If Windows blocks the script after downloading, right-click `skin-studio.ps1`, open **Properties** and tick **Unblock**.
 

@@ -628,7 +628,12 @@ $xaml = @'
      <StackPanel DockPanel.Dock="Top">
       <TextBlock Text="START FRESH" Style="{StaticResource Label}" Margin="6,0,0,6"/>
       <StackPanel x:Name="StartList" Margin="0,0,0,12"/>
-      <TextBlock x:Name="SkinCount" Text="YOUR SKINS" Style="{StaticResource Label}" Margin="6,0,0,8"/>
+      <DockPanel Margin="0,0,2,6">
+       <Button x:Name="SkinsDirBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="8,3" FontSize="11">
+        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;" FontSize="11"/><TextBlock Text="Folder"/></StackPanel>
+       </Button>
+       <TextBlock x:Name="SkinCount" Text="YOUR SKINS" Style="{StaticResource Label}" Margin="6,0,0,0" VerticalAlignment="Center"/>
+      </DockPanel>
       <Grid Margin="2,0,2,8">
        <TextBox x:Name="SkinSearch" Tag="Search skins" Padding="30,6,8,6"/>
        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7E7590" FontSize="12" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
@@ -1433,18 +1438,34 @@ function Find-SkinsRoot {
     foreach ($p in $saved, (Join-Path (Split-Path $PSScriptRoot) 'Skins'), (Join-Path $env:LOCALAPPDATA 'osu!\Skins')) {
         if ($p -and (Test-Path -LiteralPath $p -PathType Container)) { return $p }
     }
+    Select-SkinsFolder
+}
+
+# folder picker; the choice is remembered in settings.txt
+function Select-SkinsFolder($start) {
     Add-Type -AssemblyName System.Windows.Forms
-    $d = [Windows.Forms.FolderBrowserDialog]::new(); $d.Description = 'Choose your osu! Skins folder'
+    $d = [Windows.Forms.FolderBrowserDialog]::new(); $d.Description = 'Choose your osu! Skins folder (the one that holds a folder per skin)'
+    if ($start) { $d.SelectedPath = $start }
     if ($d.ShowDialog() -ne 'OK') { return $null }
     Set-Content -LiteralPath $settingsFile -Value $d.SelectedPath -Encoding UTF8
     $d.SelectedPath
+}
+
+# the skin list is built at startup, so switching folders restarts the app
+function Switch-SkinsFolder {
+    if ($script:over.Count -and [Windows.MessageBox]::Show('Switching the Skins folder restarts skin studio, and your unsaved changes will be lost. Continue?',
+            'Skins folder', 'OKCancel', 'Warning') -ne 'OK') { return }
+    $new = Select-SkinsFolder $script:skinsRoot
+    if (-not $new -or $new -eq $script:skinsRoot) { return }
+    Start-Process powershell -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:self`""
+    $win.Close()
 }
 
 try {
     (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -1460,6 +1481,9 @@ try {
     $script:skinsRoot = Find-SkinsRoot
     if (-not $script:skinsRoot) { return }
     $script:skinDirs = @(Get-ChildItem -LiteralPath $script:skinsRoot -Directory | Sort-Object Name)
+    $script:self = $PSCommandPath
+    $SkinsDirBtn.ToolTip = "Skins folder: $($script:skinsRoot)`nClick to choose another one (e.g. osu! installed somewhere else)."
+    $SkinsDirBtn.Add_Click({ Switch-SkinsFolder })
 
     foreach ($rb in $TabPanel.Children) {
         $rb.Add_Checked({
