@@ -58,7 +58,7 @@ $TEMPLATE_INI = '[General]', 'Name: My Skin', 'Author: ', 'Version: 2.7', 'Curso
 
 $script:over = @{}          # element key -> @{ Files = full paths; Label = where it came from }
 $script:ini = [Collections.Generic.List[string]]::new()
-$script:baseDir = $null; $script:selKey = $null; $script:cat = 'Hitsounds'; $script:genN = 0; $script:loadingIni = $false
+$script:baseDir = $null; $script:selKey = $null; $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
 $script:work = Join-Path $env:TEMP "osu-skin-studio\$PID"
 $settingsFile = Join-Path $PSScriptRoot 'settings.txt'
 
@@ -465,7 +465,7 @@ function New-Text($text, $size, $color, $weight = 'Normal') {
     $t
 }
 
-function New-ElemRow($key) {
+function New-ElemRow($key, $note) {
     $files = @(Get-Current $key)
     $row = [Windows.Controls.Border]::new()
     $row.Background = B $(if ($key -eq $script:selKey) { '#33334A' } else { '#1F1F28' })
@@ -479,7 +479,8 @@ function New-ElemRow($key) {
 
     $text = [Windows.Controls.StackPanel]::new(); $text.VerticalAlignment = 'Center'
     [void]$text.Children.Add((New-Text $key 14 '#E8E8F0' 'SemiBold'))
-    $src = if ($script:over.ContainsKey($key)) { New-Text $script:over[$key].Label 11 '#FF8CC6' }
+    $src = if ($note) { New-Text $note 11 '#FFB366' }
+           elseif ($script:over.ContainsKey($key)) { New-Text $script:over[$key].Label 11 '#FF8CC6' }
            elseif ($files.Count) { New-Text 'from base skin' 11 '#8A8AA0' }
            else { New-Text 'not in skin (osu! uses its default)' 11 '#5E5E72' }
     [void]$text.Children.Add($src)
@@ -527,9 +528,32 @@ function Show-Candidates {
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
 
-function Select-Element($key) { $script:selKey = $key; Show-Category; Show-Candidates }
+function Select-Element($key) { $script:selKey = $key; Show-List; Show-Candidates }
 
-function Update-All { Show-Category; if ($script:selKey) { Show-Candidates }; Update-Count; Update-Preview }
+function Show-List { if ($script:view -eq 'missing') { Show-Missing } else { Show-Category } }
+
+# every group's missing elements plus images that only have a standard-size version; rows are clickable to fix them
+function Show-Missing {
+    $ElemList.Children.Clear()
+    $total = 0; $lowres = 0
+    foreach ($g in $CATALOG.Keys) {
+        $missing = @($CATALOG[$g] | Where-Object { -not @(Get-Current $_).Count })
+        $sdOnly = @(if ($g -notin 'Hitsounds', 'Game sounds', 'Menu sounds') {
+                $CATALOG[$g] | Where-Object { $f = @(Get-Current $_); $f.Count -and -not ($f -like '*@2x.png') }
+            })
+        if (-not ($missing.Count + $sdOnly.Count)) { continue }
+        $total += $missing.Count; $lowres += $sdOnly.Count
+        $h = New-Text ("{0}: {1} missing, {2} without @2x" -f $g, $missing.Count, $sdOnly.Count) 13 '#C8C8D8' 'SemiBold'
+        $h.Margin = [Windows.Thickness]::new(2, 10, 0, 6)
+        [void]$ElemList.Children.Add($h)
+        foreach ($k in $missing) { [void]$ElemList.Children.Add((New-ElemRow $k)) }
+        foreach ($k in $sdOnly) { [void]$ElemList.Children.Add((New-ElemRow $k 'no @2x version: looks blurry on high resolution')) }
+    }
+    if (-not ($total + $lowres)) { [void]$ElemList.Children.Add((New-Text 'Nothing missing: every element has a file, and every image has @2x.' 13 '#B3FF66')) }
+    else { $Status.Text = "$total element(s) missing (osu! fills them from its default skin), $lowres image(s) without @2x. Click one to fix it." }
+}
+
+function Update-All { Update-Count; Show-List; if ($script:selKey) { Show-Candidates }; Update-Preview }
 
 # -Quiet skips the redraw, for generators that change many elements at once
 function Set-Override($key, $files, $label, [switch]$Quiet) {
@@ -621,10 +645,10 @@ function Set-Base($dir) {
     Read-Ini $dir
     Update-IniForm
     $NewName.Text = if ($dir) { "$([IO.Path]::GetFileName($dir)) (custom)" } else { 'My Skin' }
-    Show-Category
+    Update-Count
+    Show-List
     if ($script:selKey) { Show-Candidates }
     Update-Preview
-    Update-Count
 }
 
 function Invoke-CursorGen {
@@ -842,9 +866,13 @@ try {
     foreach ($c in $CATALOG.Keys) {
         $rb = [Windows.Controls.RadioButton]::new(); $rb.GroupName = 'cat'; $rb.Content = $c; $rb.Tag = $c
         $rb.IsChecked = $c -eq $script:cat
-        $rb.Add_Checked({ param($s) $script:cat = $s.Tag; Show-Category })
+        $rb.Add_Checked({ param($s) $script:cat = $s.Tag; $script:view = 'cat'; Show-List })
         [void]$CatPanel.Children.Add($rb)
     }
+    $miss = [Windows.Controls.RadioButton]::new(); $miss.GroupName = 'cat'; $miss.Margin = [Windows.Thickness]::new(12, 0, 6, 6)
+    $miss.Content = 'Missing parts'; $miss.ToolTip = 'Elements this skin lacks, and images without an HD (@2x) version'
+    $miss.Add_Checked({ $script:view = 'missing'; Show-List })
+    [void]$CatPanel.Children.Add($miss)
     $blank = [Windows.Controls.RadioButton]::new(); $blank.Style = $win.Resources['SkinItem']; $blank.GroupName = 'base'
     $blank.Content = '(blank: start from osu! default)'; $blank.Tag = ''
     $starter = [Windows.Controls.RadioButton]::new(); $starter.Style = $win.Resources['SkinItem']; $starter.GroupName = 'base'
