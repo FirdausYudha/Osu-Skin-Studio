@@ -4,6 +4,8 @@ Build your own **osu! stable** skin by mixing parts of the skins you already hav
 
 It's a separate window that only reads and writes files in your Skins folder. It never touches the game client.
 
+![osu! skin studio](docs/screenshot.png)
+
 ## Features
 
 **Mix & match**
@@ -54,6 +56,13 @@ If Windows blocks the script after downloading, right-click `skin-studio.ps1`, o
 powershell -STA -ExecutionPolicy Bypass -File skin-studio.ps1 -SelfTest
 ```
 This checks the skin.ini editing, element lookup, skin building and AI reply parsing without opening the window.
+
+## Updating the screenshot
+
+```
+powershell -ExecutionPolicy Bypass -File tools\screenshot.ps1 [-Skin 'part of a skin name']
+```
+Opens the app, picks that skin and the Circles group, saves `docs/screenshot.png`, then closes it.
 
 ## Disclaimer
 

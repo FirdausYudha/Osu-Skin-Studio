@@ -1101,7 +1101,7 @@ function Update-Preview {
         $ap.Bmp = Get-Tinted $ap.Bmp $combo
         $e = Add-PreviewImage $ap $cx $cy $k
         $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
-        $script:apScale = [Windows.Media.ScaleTransform]::new(1.8, 1.8); $e.RenderTransform = $script:apScale
+        $script:apScale = [Windows.Media.ScaleTransform]::new(1.35, 1.35); $e.RenderTransform = $script:apScale   # resting size while paused
         if ($win.IsActive) { Start-PreviewAnim }
     }
     $t = Get-SkinImage 'cursortrail'
