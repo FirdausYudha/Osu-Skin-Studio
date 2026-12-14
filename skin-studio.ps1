@@ -383,6 +383,11 @@ $xaml = @'
    <Border Grid.Column="4" Background="#1A1A22" CornerRadius="8" Padding="12">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
+      <TextBlock Text="PREVIEW" Style="{StaticResource Label}"/>
+      <Border Background="#101016" CornerRadius="6" Height="160" Margin="0,0,0,14" ClipToBounds="True"
+              ToolTip="Hit circle, number and approach circle in your Combo1 colour, plus cursor and trail">
+       <Canvas x:Name="Preview" ClipToBounds="True"/>
+      </Border>
       <TextBlock Text="PICK FROM YOUR SKINS" Style="{StaticResource Label}"/>
       <TextBlock x:Name="SelTitle" Text="Select an element" FontSize="15" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       <StackPanel Orientation="Horizontal" Margin="0,8,0,10">
@@ -524,7 +529,7 @@ function Show-Candidates {
 
 function Select-Element($key) { $script:selKey = $key; Show-Category; Show-Candidates }
 
-function Update-All { Show-Category; if ($script:selKey) { Show-Candidates }; Update-Count }
+function Update-All { Show-Category; if ($script:selKey) { Show-Candidates }; Update-Count; Update-Preview }
 
 # -Quiet skips the redraw, for generators that change many elements at once
 function Set-Override($key, $files, $label, [switch]$Quiet) {
@@ -598,7 +603,7 @@ function Show-IniForm {
                     $p = $s.Text -split '\s*,\s*'
                     if ($p.Count -ge 3 -and ($p[0..2] -match '^\d{1,3}$').Count -eq 3) { Set-Swatch $fd.Swatch ('#{0:X2}{1:X2}{2:X2}' -f [int]$p[0], [int]$p[1], [int]$p[2]) }
                 }
-                if (-not $script:loadingIni) { Set-Ini $fd.S $fd.K $s.Text.Trim() }
+                if (-not $script:loadingIni) { Set-Ini $fd.S $fd.K $s.Text.Trim(); if ($fd.K -eq 'Combo1') { Update-Preview } }
             })
         $script:iniBoxes[$f.K] = $box
         [void]$IniForm.Children.Add($row)
@@ -618,6 +623,7 @@ function Set-Base($dir) {
     $NewName.Text = if ($dir) { "$([IO.Path]::GetFileName($dir)) (custom)" } else { 'My Skin' }
     Show-Category
     if ($script:selKey) { Show-Candidates }
+    Update-Preview
     Update-Count
 }
 
@@ -642,7 +648,8 @@ function Invoke-CursorGen {
 
 function Get-Combo1 {
     $p = (Get-Ini 'Combo1') -split '\s*,\s*'
-    if ($p.Count -ge 3) { [Windows.Media.Color]::FromRgb([byte]$p[0], [byte]$p[1], [byte]$p[2]) } else { [Windows.Media.Color]::FromRgb(255, 102, 170) }
+    try { [Windows.Media.Color]::FromRgb([byte]$p[0], [byte]$p[1], [byte]$p[2]) }
+    catch { [Windows.Media.Color]::FromRgb(255, 102, 170) }   # missing or malformed in skin.ini
 }
 
 function Invoke-CircleGen {
@@ -676,17 +683,76 @@ function Invoke-NumberGen {
     Update-All
 }
 
+function Get-Tinted($bmp, $color, [double]$strength = 1) {
+    $src = [Windows.Media.Imaging.FormatConvertedBitmap]::new($bmp, [Windows.Media.PixelFormats]::Bgra32, $null, 0)
+    $stride = $src.PixelWidth * 4
+    $px = [byte[]]::new($stride * $src.PixelHeight); $src.CopyPixels($px, $stride, 0)
+    [Px]::Tint($px, $color.R, $color.G, $color.B, $strength)
+    [Windows.Media.Imaging.BitmapSource]::Create($src.PixelWidth, $src.PixelHeight, 96, 96, [Windows.Media.PixelFormats]::Bgra32, $null, $px, $stride)
+}
+
+# current image for a key, with the factor that converts its pixels to standard-size pixels (@2x = 0.5)
+function Get-SkinImage($key) {
+    $f = @(Get-Current $key) | Select-Object -First 1
+    if (-not $f) { return $null }
+    @{ Bmp = (Read-Bitmap $f); Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) }
+}
+
+function Add-PreviewImage($img, $x, $y, $k) {
+    $e = [Windows.Controls.Image]::new(); $e.Source = $img.Bmp
+    $e.Width = $img.Bmp.PixelWidth * $img.Scale * $k; $e.Height = $img.Bmp.PixelHeight * $img.Scale * $k
+    [Windows.Controls.Canvas]::SetLeft($e, $x - $e.Width / 2); [Windows.Controls.Canvas]::SetTop($e, $y - $e.Height / 2)
+    [void]$Preview.Children.Add($e); $e
+}
+
+# redraws the preview from the current elements; the approach circle animates only while the window is active
+function Update-Preview {
+    $Preview.Children.Clear(); $script:apScale = $null
+    $k = 0.75; $cx = 95; $cy = 80                # 0.75: a standard 128px hit circle shows at 96px
+    $combo = Get-Combo1
+    $hc = Get-SkinImage 'hitcircle'
+    if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo; [void](Add-PreviewImage $hc $cx $cy $k) }
+    else {
+        $el = [Windows.Shapes.Ellipse]::new(); $el.Width = 92; $el.Height = 92; $el.Fill = New-Brush $combo
+        $el.Stroke = [Windows.Media.Brushes]::White; $el.StrokeThickness = 6
+        [Windows.Controls.Canvas]::SetLeft($el, $cx - 46); [Windows.Controls.Canvas]::SetTop($el, $cy - 46); [void]$Preview.Children.Add($el)
+    }
+    foreach ($key in 'hitcircleoverlay', 'default-1') { $i = Get-SkinImage $key; if ($i) { [void](Add-PreviewImage $i $cx $cy $k) } }
+    $ap = Get-SkinImage 'approachcircle'
+    if ($ap) {
+        $ap.Bmp = Get-Tinted $ap.Bmp $combo
+        $e = Add-PreviewImage $ap $cx $cy $k
+        $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
+        $script:apScale = [Windows.Media.ScaleTransform]::new(1.8, 1.8); $e.RenderTransform = $script:apScale
+        if ($win.IsActive) { Start-PreviewAnim }
+    }
+    $t = Get-SkinImage 'cursortrail'
+    if ($t) { foreach ($j in 4..1) { $e = Add-PreviewImage $t (225 - $j * 11) (112 - $j * 6) $k; $e.Opacity = 1 - $j * 0.2 } }
+    $c = Get-SkinImage 'cursor'
+    if ($c) { [void](Add-PreviewImage $c 225 112 $k) }
+    else { $Preview.Children.Add((New-Text 'cursor: osu! default' 10 '#5E5E72')) | Out-Null }
+}
+
+function Start-PreviewAnim {
+    if (-not $script:apScale) { return }
+    $a = [Windows.Media.Animation.DoubleAnimation]::new(3.0, 1.0, [Windows.Duration]::new([TimeSpan]::FromMilliseconds(900)))
+    $a.RepeatBehavior = [Windows.Media.Animation.RepeatBehavior]::Forever
+    $script:apScale.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, $a)
+    $script:apScale.BeginAnimation([Windows.Media.ScaleTransform]::ScaleYProperty, $a)
+}
+
+function Stop-PreviewAnim {
+    if (-not $script:apScale) { return }
+    $script:apScale.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, $null)
+    $script:apScale.BeginAnimation([Windows.Media.ScaleTransform]::ScaleYProperty, $null)
+}
+
 function Invoke-Tint {
     $k = $script:selKey
     if (-not $k -or (Test-Sound $k)) { $Status.Text = 'Select an image element in the Elements tab first.'; return }
     $f = @(Get-Current $k)[0]
     if (-not $f) { $Status.Text = "$k isn't in this skin, so there is nothing to recolor. Pick or import it first."; return }
-    $src = [Windows.Media.Imaging.FormatConvertedBitmap]::new((Read-Bitmap $f), [Windows.Media.PixelFormats]::Bgra32, $null, 0)
-    $stride = $src.PixelWidth * 4
-    $px = [byte[]]::new($stride * $src.PixelHeight); $src.CopyPixels($px, $stride, 0)
-    $c = Get-Col $TintColor
-    [Px]::Tint($px, $c.R, $c.G, $c.B, $TintStrength.Value)
-    $out = [Windows.Media.Imaging.BitmapSource]::Create($src.PixelWidth, $src.PixelHeight, 96, 96, [Windows.Media.PixelFormats]::Bgra32, $null, $px, $stride)
+    $out = Get-Tinted (Read-Bitmap $f) (Get-Col $TintColor) $TintStrength.Value
     $TintPrev.Source = $out
     $files = if ($f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
     Set-Override $k $files 'recolored in Designer'
@@ -754,7 +820,7 @@ try {
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
         'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'CurTrail', 'CurGo',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
-        'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo') {
+        'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview') {
         Set-Variable -Name $n -Value $win.FindName($n)
     }
     $win.Dispatcher.Add_UnhandledException({ param($s, $e) $Status.Text = "Error: $($e.Exception.Message)"; $e.Handled = $true })
@@ -809,6 +875,8 @@ try {
     $SaveNew.Add_Click({ Save-NewSkin })
     $Overwrite.Add_Click({ Save-OverBase })
     $ExportOsk.Add_Click({ Export-Osk })
+    $win.Add_Activated({ Start-PreviewAnim })
+    $win.Add_Deactivated({ Stop-PreviewAnim })   # no animation while you're in osu!, so it costs nothing in the background
     $win.Add_Closed({ $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
 
     Show-IniForm
