@@ -6,14 +6,17 @@ It's a separate window that only reads and writes files in your Skins folder. It
 
 ![osu! skin studio](docs/screenshot.png)
 
+**New to skinning?** Read the **[Module](docs/MODULE.md)**: sizes and step-by-step instructions for making every skin part from scratch (also opens from the **Module** button in the app).
+
 ## Features
 
 **Mix & match**
 - Choose a base skin (with search), start blank from osu!'s default, or use the starter template (generated cursor, hit circles and numbers).
-- About 110 elements in 8 groups: hitsounds, game sounds, menu sounds, circles, cursor, judgements, numbers and interface.
+- About 180 elements in 9 groups. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
+- **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
 - Select an element to see every installed skin that has it, with sound previews and thumbnails. Click **Use** to take it, or **All** to take the whole group from that skin.
 - **Import** to use your own `.wav` / `.ogg` / `.mp3` or `.png`.
-- **Empty** hides any element in game (blank image or silent sound), e.g. no cursor trail, no 300s, no hit lighting, muted clap.
+- **None** is a choice for every element: it hides it in game (blank image or silent sound), e.g. no cursor trail, no 300s, no hit lighting, muted clap.
 - Includes the HP bar parts and the key overlay on the right side of the screen (`inputoverlay-key`, `inputoverlay-background`; its text colour is in skin.ini).
 - **Missing parts** lists elements the skin lacks and images without an `@2x` version. Click one to fix it.
 - **Live preview**: hit circle in your combo colour, number, animated approach circle, and cursor with trail. The animation pauses when the window is in the background.
