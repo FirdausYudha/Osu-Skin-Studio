@@ -26,15 +26,22 @@ public static class Px {
 
 
 $CATALOG = [ordered]@{
-    'Hitsounds'   = 'normal-hitnormal', 'normal-hitclap', 'normal-hitwhistle', 'normal-hitfinish',
-                    'soft-hitnormal', 'soft-hitclap', 'soft-hitwhistle', 'soft-hitfinish',
-                    'drum-hitnormal', 'drum-hitclap', 'drum-hitwhistle', 'drum-hitfinish',
-                    'normal-slidertick', 'soft-slidertick', 'drum-slidertick', 'normal-sliderslide', 'soft-sliderslide',
-                    'normal-sliderwhistle', 'spinnerspin', 'spinnerbonus'
-    'Game sounds' = 'combobreak', 'failsound', 'sectionpass', 'sectionfail', 'applause', 'count1s', 'count2s', 'count3s', 'gos', 'readys'
-    'Menu sounds' = 'menuhit', 'menuclick', 'menuback', 'click-short', 'click-short-confirm', 'click-close', 'check-on', 'check-off',
-                    'select-expand', 'select-difficulty', 'shutter', 'welcome', 'seeya', 'heartbeat',
-                    'key-press-1', 'key-press-2', 'key-press-3', 'key-press-4', 'key-delete', 'key-movement', 'key-confirm', 'pause-loop'
+    # every osu!stable sound from the osu! wiki (Skinning/Sounds); lazer-only and disabled ones are left out
+    'Hitsounds'   = @(foreach ($set in 'normal', 'soft', 'drum') {
+                        foreach ($s in 'hitnormal', 'hitclap', 'hitwhistle', 'hitfinish', 'slidertick', 'sliderslide', 'sliderwhistle') { "$set-$s" }
+                    }) + 'spinnerspin', 'spinnerbonus'
+    'Taiko & nightcore' = @(foreach ($set in 'normal', 'soft', 'drum') {
+                        foreach ($s in 'hitnormal', 'hitclap', 'hitwhistle', 'hitfinish') { "taiko-$set-$s" }
+                    }) + 'nightcore-kick', 'nightcore-clap', 'nightcore-hat', 'nightcore-finish'
+    'Game sounds' = 'combobreak', 'failsound', 'sectionpass', 'sectionfail', 'comboburst', 'applause', 'pause-loop',
+                    'count', 'count3s', 'count2s', 'count1s', 'gos', 'readys'
+    'Menu sounds' = 'welcome', 'seeya', 'heartbeat', 'menuhit', 'menuclick', 'menuback', 'click-short', 'click-short-confirm', 'click-close',
+                    'check-on', 'check-off', 'select-expand', 'select-difficulty', 'shutter', 'sliderbar', 'metronomelow',
+                    'back-button-click', 'back-button-hover',
+                    @(foreach ($m in 'play', 'edit', 'options', 'exit', 'freeplay', 'multiplayer', 'direct', 'back') { "menu-$m-click"; "menu-$m-hover" }),
+                    'pause-hover', 'pause-continue-click', 'pause-continue-hover', 'pause-retry-click', 'pause-retry-hover', 'pause-back-click', 'pause-back-hover',
+                    'key-press-1', 'key-press-2', 'key-press-3', 'key-press-4', 'key-delete', 'key-movement', 'key-confirm',
+                    'match-join', 'match-leave', 'match-ready', 'match-notready', 'match-confirm', 'match-start'
     'Circles'     = 'hitcircle', 'hitcircleoverlay', 'approachcircle', 'sliderstartcircle', 'sliderstartcircleoverlay',
                     'sliderb0', 'sliderfollowcircle', 'reversearrow', 'sliderscorepoint', 'followpoint', 'lighting'
     'Cursor'      = 'cursor', 'cursortrail', 'cursormiddle', 'cursor-smoke'
@@ -47,8 +54,10 @@ $CATALOG = [ordered]@{
                     'count1', 'count2', 'count3', 'go', 'ready', 'section-pass', 'section-fail',
                     'pause-overlay', 'fail-background', 'ranking-panel', 'menu-back', 'menu-background', 'welcome_text'
 }
+$CATALOG['Menu sounds'] = @($CATALOG['Menu sounds'] | ForEach-Object { $_ })   # flatten the nested menu-* list
+$SOUND_GROUPS = 'Hitsounds', 'Taiko & nightcore', 'Game sounds', 'Menu sounds'
 $soundKeys = [Collections.Generic.HashSet[string]]::new()
-foreach ($c in 'Hitsounds', 'Game sounds', 'Menu sounds') { foreach ($k in $CATALOG[$c]) { [void]$soundKeys.Add($k) } }
+foreach ($c in $SOUND_GROUPS) { foreach ($k in $CATALOG[$c]) { [void]$soundKeys.Add($k) } }
 
 $INI_FIELDS = @(
     @{ K = 'Name'; S = 'General' }, @{ K = 'Author'; S = 'General' },
@@ -250,6 +259,9 @@ if ($SelfTest) {
     $script:ini = [Collections.Generic.List[string]]::new([string[]]@('[General]', 'Name: A', '', '[Colours]', 'Combo1: 1,2,3', ''))
     Set-Ini 'General' 'Author' 'me'; Set-Ini 'Colours' 'Combo1' '9,9,9'; Set-Ini 'Colours' 'Combo2' '4,5,6'
     Set-Ini 'Fonts' 'HitCirclePrefix' 'default'; Set-Ini 'General' 'Name' ''; Set-Ini 'General' 'Nope' ''
+    Assert (@($CATALOG.Values | ForEach-Object { $_ } | Where-Object { $_ -isnot [string] }).Count -eq 0) 'catalog is flat'
+    Assert ($soundKeys.Contains('menu-play-hover') -and $soundKeys.Contains('taiko-drum-hitfinish') -and $soundKeys.Contains('drum-sliderwhistle')) 'all osu! sounds listed'
+    Assert ($soundKeys.Count -eq 106) "sound count ($($soundKeys.Count))"
     Assert ((Get-Ini 'Author') -eq 'me') 'add key'
     Assert ((Get-Ini 'Combo1') -eq '9,9,9') 'replace key'
     Assert ((Get-Ini 'Combo2') -eq '4,5,6') 'add key to second section'
@@ -583,6 +595,10 @@ $xaml = @'
     </Grid>
     <TextBlock VerticalAlignment="Center" FontSize="19"><Run Text="osu!" FontWeight="Bold"/><Run Text=" skin studio" Foreground="#CFC8D8"/></TextBlock>
    </StackPanel>
+   <Button x:Name="ModuleBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="12,7" Margin="18,0,0,0" VerticalAlignment="Center"
+           ToolTip="Step-by-step guide: sizes and how to make every skin part from scratch (opens in your browser)">
+    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE82D;" FontSize="13"/><TextBlock Text="Module"/></StackPanel>
+   </Button>
    <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#7E7590" FontSize="12">
     <Run Text="1" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Pick a base   "/>
     <Run Text="2" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Swap or create parts   "/>
@@ -722,7 +738,7 @@ $xaml = @'
       <Border Style="{StaticResource Card}">
        <StackPanel>
         <TextBlock Text="Hide in game" Style="{StaticResource CardTitle}"/>
-        <TextBlock Style="{StaticResource Hint}" Text="Makes parts empty so osu! shows nothing there. To hide anything else (trail, 300s, hit lighting...), select it in Elements and click Empty."/>
+        <TextBlock Style="{StaticResource Hint}" Text="Makes parts empty so osu! shows nothing there. To hide anything else (trail, 300s, hit lighting...), select it in Elements and choose None."/>
         <Button x:Name="HideHp" Style="{StaticResource Ghost}" Content="Hide HP bar" Margin="0,14,0,0" HorizontalAlignment="Left"/>
        </StackPanel>
       </Border>
@@ -739,19 +755,15 @@ $xaml = @'
      <StackPanel DockPanel.Dock="Top">
       <TextBlock Text="PREVIEW" Style="{StaticResource Label}"/>
       <Border CornerRadius="10" Height="190" Margin="0,0,0,16" ClipToBounds="True"
-              ToolTip="Hit circle, number and approach circle in your Combo1 colour, plus cursor and trail">
+              ToolTip="Click it (or press Z / X) to hear your hitsound. Hold Ctrl for clap, Shift for finish, Alt for whistle." Cursor="Hand">
        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#2E2238" Offset="0"/><GradientStop Color="#120F16" Offset="1"/></LinearGradientBrush></Border.Background>
-       <Canvas x:Name="Preview" ClipToBounds="True"/>
+       <Canvas x:Name="Preview" ClipToBounds="True" Background="Transparent"/>
       </Border>
       <TextBlock Text="SELECTED ELEMENT" Style="{StaticResource Label}"/>
       <TextBlock x:Name="SelTitle" Text="Nothing selected" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
       <StackPanel Orientation="Horizontal" Margin="0,10,0,12">
        <Button x:Name="ImportBtn" Style="{StaticResource Ghost}" Margin="0,0,8,0" Padding="12,7" IsEnabled="False" ToolTip="Use a png / wav / ogg / mp3 from your PC">
         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8E5;" FontSize="12"/><TextBlock Text="Import"/></StackPanel>
-       </Button>
-       <Button x:Name="EmptyBtn" Style="{StaticResource Ghost}" Margin="0,0,8,0" Padding="12,7" IsEnabled="False"
-               ToolTip="Hide it in game: uses a blank image or a silent sound, so osu! shows or plays nothing (not even its own default)">
-        <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE894;" FontSize="12"/><TextBlock Text="Empty"/></StackPanel>
        </Button>
        <Button x:Name="ResetBtn" Style="{StaticResource Ghost}" Padding="12,7" IsEnabled="False" ToolTip="Go back to what the base skin has">
         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE7A7;" FontSize="12"/><TextBlock Text="Reset"/></StackPanel>
@@ -760,7 +772,7 @@ $xaml = @'
      </StackPanel>
      <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel x:Name="CandList">
-       <TextBlock Style="{StaticResource Hint}" Text="Click any element in the middle. Every skin you have that contains it shows up here, ready to use."/>
+       <TextBlock Style="{StaticResource Hint}" Text="Click any element in the middle. Your choices show up here: None to hide it, or any skin you have that contains it."/>
       </StackPanel>
      </ScrollViewer>
     </DockPanel>
@@ -813,11 +825,24 @@ function Update-Count {
 function Play-Sound($file) {
     if (-not $file) { return }
     if ((Get-Item -LiteralPath $file).Length -lt 100) { $Status.Text = 'That sound is an empty file (the skin mutes it).'; return }
-    # copy to a plain path first: skin folder names often contain # which breaks file URIs
-    $tmp = Join-Path (New-WorkDir) ('pv' + [IO.Path]::GetExtension($file))
-    [IO.File]::Copy($file, $tmp)
+    # copy to a plain path first (skin folder names often contain # which breaks file URIs), once per file so fast tapping stays cheap
+    $tmp = $script:soundCopies[$file]
+    if (-not $tmp) {
+        $tmp = Join-Path (New-WorkDir) ('pv' + [IO.Path]::GetExtension($file))
+        [IO.File]::Copy($file, $tmp); $script:soundCopies[$file] = $tmp
+    }
     $player.Source = [Windows.Media.Core.MediaSource]::CreateFromUri([uri]$tmp)
     $player.Play()
+}
+
+# tap the preview (or press Z / X) to hear the current skin's hitsound: Ctrl = clap, Shift = finish, Alt = whistle
+function Invoke-PreviewHit {
+    $mods = [Windows.Input.Keyboard]::Modifiers; $mk = [Windows.Input.ModifierKeys]
+    $key = if ($mods.HasFlag($mk::Control)) { 'normal-hitclap' } elseif ($mods.HasFlag($mk::Shift)) { 'normal-hitfinish' }
+           elseif ($mods.HasFlag($mk::Alt)) { 'normal-hitwhistle' } else { 'normal-hitnormal' }
+    $f = @(Get-Current $key) | Select-Object -First 1
+    if ($f) { Play-Sound $f; Start-PreviewAnim }
+    else { $Status.Text = "This skin has no $key, so osu! plays its own default (that one can't be played here)." }
 }
 
 function New-Preview($key, $file, [int]$size) {
@@ -884,8 +909,28 @@ function Show-Candidates {
     $CandList.Children.Clear()
     $k = $script:selKey
     $SelTitle.Text = $k
-    $ImportBtn.IsEnabled = $true; $EmptyBtn.IsEnabled = $true
+    $ImportBtn.IsEnabled = $true
     $ResetBtn.IsEnabled = $script:over.ContainsKey($k)
+    # first choice for every element: None (blank image / silent sound, so osu! shows or plays nothing)
+    $card = [Windows.Controls.Border]::new(); $card.Style = $win.Resources['Tile']; $card.Cursor = 'Arrow'
+    $card.Padding = [Windows.Thickness]::new(8); $card.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
+    $row = [Windows.Controls.DockPanel]::new()
+    $ic = [Windows.Controls.Border]::new(); $ic.Width = 40; $ic.Height = 40; $ic.CornerRadius = [Windows.CornerRadius]::new(6)
+    $ic.Background = B '#15121A'; $ic.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
+    $x = [Windows.Controls.TextBlock]::new(); $x.Style = $win.Resources['Icon']; $x.Text = [string][char]0xE711; $x.Margin = [Windows.Thickness]::new(0)
+    $x.HorizontalAlignment = 'Center'; $x.Foreground = B '#7E7590'; $ic.Child = $x
+    [Windows.Controls.DockPanel]::SetDock($ic, 'Left'); [void]$row.Children.Add($ic)
+    $none = [Windows.Controls.Button]::new(); $none.Content = 'Use'; $none.Padding = [Windows.Thickness]::new(14, 6, 14, 6)
+    $none.ToolTip = "Hide $k in game. (Leaving it out would show osu!'s default instead.)"
+    $none.Add_Click({ Set-Override $script:selKey (New-EmptyElement $script:selKey) 'None (hidden)' })
+    [Windows.Controls.DockPanel]::SetDock($none, 'Right'); [void]$row.Children.Add($none)
+    $txt = [Windows.Controls.StackPanel]::new(); $txt.VerticalAlignment = 'Center'
+    [void]$txt.Children.Add((New-Text 'None' 12 '#E6E0EC' 'SemiBold'))
+    [void]$txt.Children.Add((New-Text $(if (Test-Sound $k) { 'silent: plays nothing' } else { 'hidden: shows nothing' }) 11 '#8F86A0'))
+    [void]$row.Children.Add($txt)
+    $card.Child = $row
+    [void]$CandList.Children.Add($card)
+
     $any = $false
     foreach ($d in $script:skinDirs) {
         $files = @(Find-Element $d.FullName $k)
@@ -912,7 +957,7 @@ function Show-Candidates {
         $card.Child = $row
         [void]$CandList.Children.Add($card)
     }
-    if (-not $any) { $t = New-Text 'None of your skins has this one. Use Import, or Empty to hide it.' 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
+    if (-not $any) { $t = New-Text 'None of your skins has this one. Import your own, or choose None above.' 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
     $isImage = -not (Test-Sound $k)
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
@@ -926,8 +971,9 @@ function Show-Missing {
     $ElemList.Children.Clear()
     $total = 0; $lowres = 0
     foreach ($g in $CATALOG.Keys) {
+        if ($g -in 'Taiko & nightcore', 'Menu sounds') { continue }   # rarely skinned; osu!'s defaults are fine there
         $missing = @($CATALOG[$g] | Where-Object { -not @(Get-Current $_).Count })
-        $sdOnly = @(if ($g -notin 'Hitsounds', 'Game sounds', 'Menu sounds') {
+        $sdOnly = @(if ($g -notin $SOUND_GROUPS) {
                 $CATALOG[$g] | Where-Object { $f = @(Get-Current $_); $f.Count -and -not ($f -like '*@2x.png') }
             })
         if (-not ($missing.Count + $sdOnly.Count)) { continue }
@@ -1398,7 +1444,7 @@ try {
     (Get-Process -Id $PID).PriorityClass = 'BelowNormal'
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'EmptyBtn', 'HideHp',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -1482,8 +1528,10 @@ try {
     $AiGo.Add_Click({ Invoke-AiTheme })
     $ImportBtn.Add_Click({ Import-ForSelected })
     $ResetBtn.Add_Click({ Reset-Selected })
-    $EmptyBtn.Add_Click({ Set-Override $script:selKey (New-EmptyElement $script:selKey) 'empty (hidden)' })
     $HideHp.Add_Click({ Hide-HpBar })
+    $ModuleBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Skin-Studio/blob/main/docs/MODULE.md' })
+    $script:soundCopies = @{}
+    $Preview.Add_MouseLeftButtonDown({ Invoke-PreviewHit })
     $SaveNew.Add_Click({ Save-NewSkin })
     $Overwrite.Add_Click({ Save-OverBase })
     $ExportOsk.Add_Click({ Export-Osk })
@@ -1492,7 +1540,10 @@ try {
     $AiModels.Add_SelectionChanged({ if ($AiModels.SelectedItem) { $AiModel.Text = $AiModels.SelectedItem; $AiModels.Visibility = 'Collapsed' } })
     $win.Add_KeyDown({
             param($s, $e)
-            if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin }
+            if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin; return }
+            # Z / X tap like in game, unless you're typing somewhere
+            $typing = [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.TextBox] -or [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.PasswordBox]
+            if (($e.Key -eq 'Z' -or $e.Key -eq 'X') -and -not $e.IsRepeat -and -not $typing) { $e.Handled = $true; Invoke-PreviewHit }
         })
     $win.Add_SourceInitialized({ try { [Px]::DarkTitle([Windows.Interop.WindowInteropHelper]::new($win).Handle, 0x001C1417) } catch {} })
     $win.Add_Closed({ $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
