@@ -14,6 +14,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - Choose a base skin (with search), start blank from osu!'s default, or use the starter template (generated cursor, hit circles and numbers).
 - About 180 elements in 9 groups. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
 - **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
+- The skin list on the left can be resized (drag the gap next to it) or hidden with the menu button or **Ctrl+B**, to give the elements more room.
 - Select an element to see every installed skin that has it, with sound previews and thumbnails. Click **Use** to take it, or **All** to take the whole group from that skin.
 - **Import** to use your own `.wav` / `.ogg` / `.mp3` or `.png`.
 - **None** is a choice for every element: it hides it in game (blank image or silent sound), e.g. no cursor trail, no 300s, no hit lighting, muted clap.
@@ -24,7 +25,9 @@ It's a separate window that only reads and writes files in your Skins folder. It
   - Cursor: the cursor and trail on their own, bigger.
   - Interface: HP bar and key overlay as laid out in game, or the selected interface image.
   - Judgements: 300 / 100 / 50 / miss. Numbers: numbered circles plus score, combo and accuracy.
-  - Mouse wheel or **+ / −** to zoom, right-drag to move, drag the bar under it to make it taller.
+  - **Play mode**: move the mouse over the preview and it becomes a tiny osu! with your skin. Your cursor and trail replace the mouse, circles appear with approach circles, and you hit them with left / right click or Z / X. You get 300 / 100 / 50 / miss from your timing (overall difficulty 5). Set the speed with **Play pace** under the preview: osu!'s approach rate from 1 (slow) to 10 (fast), 5 by default, with your hitsound, judgement images, combo, accuracy and combobreak. Select a slider part and you play sliders instead: hit the head, hold and follow the ball. Judgements drawn as animation frames (`hit100-0.png`, ...) are used like osu! does. Move the mouse out and it's back to the still preview.
+  - Play mode only runs while the mouse is over the preview (at most 60 frames a second), and stops when you switch to osu!, so it costs nothing while you play.
+  - Mouse wheel or **+ / −** to zoom, right-drag to move (outside play mode), drag the bar under it to make it taller.
   - The approach circle animation pauses when the window is in the background.
 - Stop a playing sound with the **stop** button, **Esc**, or by clicking its ▶ again.
 

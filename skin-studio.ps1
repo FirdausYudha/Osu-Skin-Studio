@@ -240,7 +240,7 @@ function ConvertFrom-AiTheme($text) {
     $combo = @(@($t.combo) | Where-Object { "$_" -match $hex } | Select-Object -First 8)
     if ($combo.Count -lt 2) { throw 'The model sent fewer than 2 usable combo colours. Try again.' }
     $name = ("$($t.name)" -replace '[^\w \-()!.]', '').Trim()
-    $out = @{ Name = $name.Substring(0, [math]::Min(40, $name.Length)); Combo = $combo; SoundsFrom = "$($t.sounds_from)".Trim() }
+    $out = @{ Name = $name.Substring(0, [math]::Min(40.0, $name.Length)); Combo = $combo; SoundsFrom = "$($t.sounds_from)".Trim() }
     foreach ($k in 'cursor_fill', 'cursor_border', 'circle_ring', 'approach', 'number_fill', 'number_outline', 'slider_border') {
         $out[$k] = if ("$($t.$k)" -match $hex) { "$($t.$k)".ToUpper() } else { $null }
     }
@@ -590,6 +590,7 @@ $xaml = @'
   <!-- header: logo, tabs, how-to steps -->
   <DockPanel>
    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,36,0">
+    <Button x:Name="SideBtn" Style="{StaticResource Round}" Width="30" Height="30" Margin="0,0,12,0" Content="&#xE700;" FontSize="13" ToolTip="Hide / show the skin list (Ctrl+B)"/>
     <Grid Width="30" Height="30" Margin="0,0,10,0">
      <Ellipse Fill="#FF66AB"/><Ellipse Margin="5" Stroke="White" StrokeThickness="2.5"/>
     </Grid>
@@ -619,11 +620,15 @@ $xaml = @'
 
   <Grid Grid.Row="1" Margin="0,12,0,0">
    <Grid.ColumnDefinitions>
-    <ColumnDefinition Width="250"/><ColumnDefinition Width="14"/><ColumnDefinition/><ColumnDefinition Width="14"/><ColumnDefinition Width="330"/>
+    <ColumnDefinition x:Name="LeftCol" Width="250" MinWidth="180" MaxWidth="560"/><ColumnDefinition x:Name="LeftGap" Width="14"/><ColumnDefinition MinWidth="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="330"/>
    </Grid.ColumnDefinitions>
 
-   <!-- left: base skin -->
-   <Border Style="{StaticResource Panel}" Padding="10,14">
+   <!-- left: base skin (drag the gap to resize, Ctrl+B or the menu button to hide) -->
+   <GridSplitter x:Name="LeftSplit" Grid.Column="1" Width="14" HorizontalAlignment="Stretch" ResizeBehavior="PreviousAndNext" Cursor="SizeWE" Background="Transparent"
+                 ToolTip="Drag to resize the skin list">
+    <GridSplitter.Template><ControlTemplate TargetType="GridSplitter"><Border Background="Transparent"><Border Width="3" Height="40" CornerRadius="2" Background="#3A3245"/></Border></ControlTemplate></GridSplitter.Template>
+   </GridSplitter>
+   <Border x:Name="LeftPanel" Style="{StaticResource Panel}" Padding="10,14">
     <DockPanel>
      <StackPanel DockPanel.Dock="Top">
       <TextBlock Text="START FRESH" Style="{StaticResource Label}" Margin="6,0,0,6"/>
@@ -639,7 +644,7 @@ $xaml = @'
        <TextBlock Style="{StaticResource Icon}" Text="&#xE721;" Foreground="#7E7590" FontSize="12" Margin="11,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False"/>
       </Grid>
      </StackPanel>
-     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="SkinList"/></ScrollViewer>
+     <ScrollViewer VerticalScrollBarVisibility="Auto" FlowDirection="RightToLeft"><StackPanel x:Name="SkinList" FlowDirection="LeftToRight" Margin="4,0,0,0"/></ScrollViewer>
     </DockPanel>
    </Border>
 
@@ -772,6 +777,11 @@ $xaml = @'
        <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="1,1"><GradientStop Color="#2E2238" Offset="0"/><GradientStop Color="#120F16" Offset="1"/></LinearGradientBrush></Border.Background>
        <Canvas x:Name="Preview" RenderOptions.BitmapScalingMode="HighQuality"/>
       </Border>
+      <DockPanel Margin="0,4,0,0" ToolTip="How fast play mode goes, on osu!'s approach rate scale: lower = circles close in slower and come less often">
+       <TextBlock x:Name="PaceText" DockPanel.Dock="Right" Text="AR 5" Width="74" TextAlignment="Right" Foreground="#A79FB3" FontSize="11" VerticalAlignment="Center"/>
+       <TextBlock DockPanel.Dock="Left" Text="Play pace" Foreground="#A79FB3" FontSize="11" VerticalAlignment="Center" Margin="2,0,10,0"/>
+       <Slider x:Name="PaceSlider" Minimum="1" Maximum="10" Value="5" IsSnapToTickEnabled="True" TickFrequency="0.5" VerticalAlignment="Center"/>
+      </DockPanel>
       <Thumb x:Name="PvGrip" Height="12" Margin="0,0,0,10" Cursor="SizeNS" ToolTip="Drag to resize the preview">
        <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="Transparent"><Border Width="40" Height="4" CornerRadius="2" Background="#4A4058"/></Border></ControlTemplate></Thumb.Template>
       </Thumb>
@@ -851,6 +861,18 @@ function Play-Sound($file) {
     $player.Play(); $script:playing = $file
 }
 
+# hides the skin list to give the elements more room; its width comes back when shown again
+function Switch-Sidebar {
+    if ($LeftPanel.Visibility -eq 'Visible') {
+        $script:leftW = $LeftCol.ActualWidth
+        $LeftCol.MinWidth = 0; $LeftCol.Width = [Windows.GridLength]::new(0); $LeftGap.Width = [Windows.GridLength]::new(0)
+        $LeftPanel.Visibility = 'Collapsed'; $LeftSplit.Visibility = 'Collapsed'
+    } else {
+        $LeftCol.MinWidth = 180; $LeftCol.Width = [Windows.GridLength]::new([math]::Max(180.0, [double]$script:leftW)); $LeftGap.Width = [Windows.GridLength]::new(14)
+        $LeftPanel.Visibility = 'Visible'; $LeftSplit.Visibility = 'Visible'
+    }
+}
+
 function Stop-Sound { $player.Pause(); $player.Source = $null; $script:playing = $null }
 
 # a play button plays, or stops the same sound if it's still playing
@@ -860,7 +882,7 @@ function Switch-Sound($file) {
 
 # preview zoom and position: the 300 x 190 scene is centred in the box, then zoomed by pvZoom and moved by pvOx / pvOy
 function Set-PvView {
-    $bx = [math]::Max(0, ($PvBox.ActualWidth - 300) / 2); $by = [math]::Max(0, ($PvBox.ActualHeight - 190) / 2)
+    $bx = [math]::Max(0.0, ($PvBox.ActualWidth - 300) / 2); $by = [math]::Max(0.0, ($PvBox.ActualHeight - 190) / 2)
     $z = $script:pvZoom
     $Preview.RenderTransform = [Windows.Media.MatrixTransform]::new([Windows.Media.Matrix]::new($z, 0, 0, $z, $script:pvOx + $bx * $z, $script:pvOy + $by * $z))
     $ZoomReset.Content = '{0:0}%' -f ($z * 100)
@@ -868,8 +890,8 @@ function Set-PvView {
 
 # zoom by f around a point of the box (the mouse, or the centre for the buttons)
 function Invoke-PvZoom($f, $px = $PvBox.ActualWidth / 2, $py = $PvBox.ActualHeight / 2) {
-    $z = [math]::Min(8, [math]::Max(0.5, $script:pvZoom * $f)); $f = $z / $script:pvZoom
-    $bx = [math]::Max(0, ($PvBox.ActualWidth - 300) / 2); $by = [math]::Max(0, ($PvBox.ActualHeight - 190) / 2)
+    $z = [math]::Min(8.0, [math]::Max(0.5, $script:pvZoom * $f)); $f = $z / $script:pvZoom
+    $bx = [math]::Max(0.0, ($PvBox.ActualWidth - 300) / 2); $by = [math]::Max(0.0, ($PvBox.ActualHeight - 190) / 2)
     # keep the point under (px, py) in place: screen = z * (scene + base) + offset
     $script:pvOx = $f * ($script:pvOx + $script:pvZoom * $bx - $px) + $px - $z * $bx
     $script:pvOy = $f * ($script:pvOy + $script:pvZoom * $by - $py) + $py - $z * $by
@@ -1241,8 +1263,18 @@ function Get-Tinted($bmp, $color, [double]$strength = 1) {
 
 # current image for a key, with the factor that converts its pixels to standard-size pixels (@2x = 0.5); falls back to frame 0 of an animation
 function Get-SkinImage($key) {
+    # like osu!, animation frames (key-0, key-1, ...) win over the plain image, unless you picked or imported this part here;
+    # many skins ship a 1x1 hit100.png next to the real hit100-0.png
+    if (-not $script:over.ContainsKey($key) -and @(Get-Current "$key-0").Count) {
+        for ($n = 0; $n -lt 60; $n++) {
+            $f = @(Get-Current "$key-$n") | Select-Object -First 1
+            if (-not $f) { return $null }   # every frame is blank: hidden
+            $b = Read-Bitmap $f
+            if ($b.PixelWidth -gt 2) { return @{ Bmp = $b; Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) } }   # first visible frame
+        }
+        return $null
+    }
     $f = @(Get-Current $key) | Select-Object -First 1
-    if (-not $f) { $f = @(Get-Current "$key-0") | Select-Object -First 1 }
     if (-not $f) { return $null }
     $b = Read-Bitmap $f
     if ($b.PixelWidth -le 2) { return $null }   # None (blank) parts show nothing
@@ -1382,8 +1414,377 @@ function Show-PvNumbers {
     }
 }
 
+# ---------- play mode: hover the preview to play your skin like osu! ----------
+# timing: approach rate from the Play pace slider (default 5 = 1200 ms), overall difficulty 5 (300 / 100 / 50 windows)
+$G_PREEMPT = 1200.0; $G_FADEIN = 800.0; $G_W300 = 50; $G_W100 = 100; $G_W50 = 150; $G_WMISS = 400
+$G_GAP = 750.0; $G_SLIDE = 900.0   # time between circles, slider length in time; both follow the pace
+
+# osu!'s approach rate formulas: how long a circle shows before it must be hit, and how long it fades in
+function Set-GPace([double]$ar) {
+    $script:G_PREEMPT = if ($ar -lt 5) { 1200 + 600 * (5 - $ar) / 5 } else { 1200 - 750 * ($ar - 5) / 5 }
+    $script:G_FADEIN = if ($ar -lt 5) { 800 + 400 * (5 - $ar) / 5 } else { 800 - 500 * ($ar - 5) / 5 }
+    $script:G_GAP = $script:G_PREEMPT * 0.625; $script:G_SLIDE = $script:G_PREEMPT * 0.75
+}
+$G_K = 0.6          # standard-size pixels -> preview pixels for circles and the cursor
+$script:g = $null; $script:gAssets = $null
+
+# a few preloaded players per sound, so fast hits don't cut each other off
+function New-FxPool($key, [int]$n = 3, [switch]$Loop) {
+    $f = @(Get-Current $key) | Select-Object -First 1
+    if (-not $f -or ([IO.FileInfo]$f).Length -lt 100) { return , @() }   # osu! default (can't play here) or None
+    $tmp = Join-Path (New-WorkDir) ('fx' + [IO.Path]::GetExtension($f)); [IO.File]::Copy($f, $tmp, $true)
+    $src = [uri]$tmp
+    , @(for ($i = 0; $i -lt $n; $i++) {
+            $p = [Windows.Media.Playback.MediaPlayer]::new(); $p.Volume = $player.Volume; $p.IsLoopingEnabled = [bool]$Loop
+            $p.Source = [Windows.Media.Core.MediaSource]::CreateFromUri($src); $p
+        })
+}
+
+function Play-Fx($name) {
+    $g = $script:g; $pool = $g.Fx[$name]
+    if (-not $pool -or -not $pool.Count) { return }
+    $i = ([int]$g.FxI[$name] + 1) % $pool.Count; $g.FxI[$name] = $i
+    $pool[$i].PlaybackSession.Position = [TimeSpan]::Zero; $pool[$i].Play()
+}
+
+function Set-GSlide($on) {
+    $g = $script:g
+    if ($g.Sliding -eq $on) { return }
+    $g.Sliding = $on; $pool = $g.Fx['slide']
+    if ($pool -and $pool.Count) { if ($on) { $pool[0].Play() } else { $pool[0].Pause() } }
+}
+
+function Get-GTinted($img, $color) { if ($img) { @{ Bmp = (Get-Tinted $img.Bmp $color); Scale = $img.Scale } } }
+
+# an image element centred by Move-GEl, scaled from its centre
+function New-GEl($img, $k, [int]$z) {
+    $e = Add-PreviewImage $img -1000 -1000 $k
+    $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5); $e.RenderTransform = [Windows.Media.ScaleTransform]::new(1, 1)
+    [Windows.Controls.Panel]::SetZIndex($e, $z); $e
+}
+
+function New-GRing($d, $fill, $stroke, $thick, [int]$z) {
+    $e = [Windows.Shapes.Ellipse]::new(); $e.Width = $d; $e.Height = $d; $e.Fill = $fill; $e.Stroke = $stroke; $e.StrokeThickness = $thick
+    $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5); $e.RenderTransform = [Windows.Media.ScaleTransform]::new(1, 1)
+    [Windows.Controls.Panel]::SetZIndex($e, $z); [void]$Preview.Children.Add($e); $e
+}
+
+function Move-GEl($e, $x, $y) { [Windows.Controls.Canvas]::SetLeft($e, $x - $e.Width / 2); [Windows.Controls.Canvas]::SetTop($e, $y - $e.Height / 2) }
+function Set-GScale($e, $s) { $e.RenderTransform.ScaleX = $s; $e.RenderTransform.ScaleY = $s }
+
+# the visible part of the preview, in scene coordinates (follows zoom and position)
+function Get-GArea {
+    $a = $PvBox.TranslatePoint([Windows.Point]::new(0, 0), $Preview)
+    $b = $PvBox.TranslatePoint([Windows.Point]::new($PvBox.ActualWidth, $PvBox.ActualHeight), $Preview)
+    @{ L = $a.X; T = $a.Y; R = $b.X; B = $b.Y }
+}
+
+# the skin's images for play mode, loaded once and reused until the skin changes (so hovering stays instant)
+function Get-GAssets {
+    $sig = "$($script:baseDir)|" + (($script:over.Keys | Sort-Object | ForEach-Object { "$_=$($script:over[$_].Files -join ',')" }) -join ';') + '|' + ($script:ini -join "`n")
+    if ($script:gAssets -and $script:gAssets.Sig -eq $sig) { return $script:gAssets }
+    $img = @{}; $hidden = @{}
+    foreach ($n in 'hitcircle', 'hitcircleoverlay', 'approachcircle', 'sliderstartcircle', 'sliderstartcircleoverlay', 'sliderfollowcircle', 'sliderscorepoint', 'sliderb0',
+        'cursor', 'cursortrail', 'cursormiddle', 'hit300', 'hit100', 'hit50', 'hit0', 'default-1', 'default-2', 'default-3', 'default-4',
+        'score-x', 'score-percent', 'score-dot', 'score-0', 'score-1', 'score-2', 'score-3', 'score-4', 'score-5', 'score-6', 'score-7', 'score-8', 'score-9') {
+        $img[$n] = Get-SkinImage $n
+        $hidden[$n] = -not $img[$n] -and (@(Get-Current $n).Count -or @(Get-Current "$n-0").Count)   # set to None: show nothing, not a stand-in
+    }
+    $img['sliderb'] = Get-SkinImage 'sliderb'; if (-not $img['sliderb']) { $img['sliderb'] = $img['sliderb0'] }
+    $cols = @(foreach ($i in 1..8) { $c = Get-IniColor "Combo$i" $null; if ($null -ne $c) { $c } })
+    if (-not $cols.Count) { $cols = @(Get-Combo1) }
+    $tint = @(foreach ($c in $cols) {
+            @{ C = $c; Hc = (Get-GTinted $img['hitcircle'] $c); Sc = (Get-GTinted $img['sliderstartcircle'] $c); Ap = (Get-GTinted $img['approachcircle'] $c)
+                Track = [Windows.Media.Color]::FromRgb([byte]($c.R * 0.55), [byte]($c.G * 0.55), [byte]($c.B * 0.55)) }
+        })
+    if ($script:gAssets) { foreach ($pool in $script:gAssets.Fx.Values) { foreach ($p in $pool) { $p.Dispose() } } }   # the skin changed: drop the old sound players
+    $fx = @{ hit = (New-FxPool 'normal-hitnormal' 4); tick = (New-FxPool 'normal-slidertick' 2); break = (New-FxPool 'combobreak' 1); slide = (New-FxPool 'normal-sliderslide' 1 -Loop) }
+    $script:gAssets = @{ Sig = $sig; Img = $img; Hidden = $hidden; Tint = $tint; Fx = $fx
+        Border = (Get-IniColor 'SliderBorder' ([Windows.Media.Colors]::White)); TrackOverride = (Get-IniColor 'SliderTrackOverride' $null) }
+    $script:gAssets
+}
+
+function Start-Game {
+    if ($script:g) { return }
+    Set-GPace $PaceSlider.Value
+    Stop-PreviewAnim; $Preview.Children.Clear(); $script:apScale = $null
+    $sk = $script:selKey; $grp = if ($script:view -eq 'cat') { $script:cat } else { 'Circles' }
+    $as = Get-GAssets; $img = $as.Img
+    $g = @{
+        Sw = [Diagnostics.Stopwatch]::StartNew(); Rnd = [Random]::new()
+        Slider = [bool]($sk -and ($CATALOG[$grp] -contains $sk) -and $sk -match '^slider|^reversearrow')
+        Img = $img; Hidden = $as.Hidden; Tint = $as.Tint; Ci = -1; Seq = 0; Num = 0; NextT = $G_PREEMPT + 300; PrevX = $null; PrevY = $null
+        Border = $as.Border; TrackOverride = $as.TrackOverride; LastStep = -100.0
+        Objs = [Collections.Generic.List[object]]::new(); Judges = [Collections.Generic.List[object]]::new()
+        Held = [Collections.Generic.HashSet[string]]::new(); Mx = -1000.0; My = -1000.0
+        Combo = 0; N300 = 0; N100 = 0; N50 = 0; NMiss = 0; Hud = @(); HudKey = ''
+        FxI = @{}; Sliding = $false
+        Expand = (Get-Ini 'CursorExpand') -ne '0'; Rotate = (Get-Ini 'CursorRotate') -ne '0'; Centre = (Get-Ini 'CursorCentre') -ne '0'
+        CurScale = 1.0; Angle = 0.0; LastMs = 0.0; Hist = [Collections.Generic.List[object]]::new()
+        Status = $Status.Text; Tip = $PvBox.ToolTip
+    }
+    $g.Fx = $as.Fx
+    $script:g = $g
+
+    # cursor: trail below, cursor, cursormiddle on top
+    $k = $G_K
+    $g.Trail = @(if ($img['cursortrail']) { for ($i = 0; $i -lt 12; $i++) { $e = New-GEl $img['cursortrail'] $k 990; $e.Opacity = 0; $e } })
+    if ($img['cursor']) { $g.Cur = New-GEl $img['cursor'] $k 1000 }
+    else { $g.Cur = New-GRing 22 (B '#40FFD34E') (B '#FFD34E') 4 1000 }   # stand-in for osu!'s default cursor
+    $g.CurS = [Windows.Media.ScaleTransform]::new(1, 1); $g.CurR = [Windows.Media.RotateTransform]::new(0)
+    $tg = [Windows.Media.TransformGroup]::new(); [void]$tg.Children.Add($g.CurS); [void]$tg.Children.Add($g.CurR); $g.Cur.RenderTransform = $tg
+    $g.Mid = if ($img['cursormiddle']) { New-GEl $img['cursormiddle'] $k 1001 }
+
+    $PvBox.Cursor = 'None'; $PvBox.ToolTip = $null; [void]$win.Focus()   # Z / X go to the game, not a text box
+    $Status.Text = "Play mode: hit the circles with left / right click or Z / X$(if ($g.Slider) { ', then hold and follow the slider ball' }). Move the mouse out to stop."
+    [Windows.Media.CompositionTarget]::add_Rendering($script:gFrame)
+}
+
+function Stop-Game {
+    $g = $script:g; if (-not $g) { return }
+    $script:g = $null
+    [Windows.Media.CompositionTarget]::remove_Rendering($script:gFrame)
+    $slide = $g.Fx['slide']; if ($slide -and $slide.Count) { $slide[0].Pause() }   # the sound players stay loaded for the next hover
+    $PvBox.Cursor = 'Hand'; $PvBox.ToolTip = $g.Tip; $Status.Text = $g.Status
+    Update-Preview
+}
+
+function New-GObject([double]$t) {
+    $g = $script:g; $k = $G_K; $r = 59 * $k
+    $a = Get-GArea; $pad = $r + 8
+    $l = $a.L + $pad; $rt = [math]::Max($l + 1, $a.R - $pad); $tp = $a.T + $pad; $bt = [math]::Max($tp + 1, $a.B - $pad - 12)   # room for the combo counter
+    $px = if ($null -ne $g.PrevX) { $g.PrevX } else { ($l + $rt) / 2 }; $py = if ($null -ne $g.PrevY) { $g.PrevY } else { ($tp + $bt) / 2 }
+    # jump 60-130 px from the previous object, like a map's flow
+    for ($try = 0; $try -lt 15; $try++) {
+        $ang = $g.Rnd.NextDouble() * 2 * [math]::PI; $d = 60 + $g.Rnd.NextDouble() * 70
+        $x = $px + [math]::Cos($ang) * $d; $y = $py + [math]::Sin($ang) * $d
+        if ($x -ge $l -and $x -le $rt -and $y -ge $tp -and $y -le $bt) { break }
+    }
+    $x = [math]::Min($rt, [math]::Max($l, $x)); $y = [math]::Min($bt, [math]::Max($tp, $y))
+    if ($g.Seq % 4 -eq 0) { $g.Ci = ($g.Ci + 1) % $g.Tint.Count; $g.Num = 0 }   # new combo every 4 objects
+    $g.Num++; $g.Seq++
+    $tc = $g.Tint[$g.Ci]; $z = 800 - ($g.Seq % 150) * 4   # earlier objects on top, like osu!
+    $o = @{ T = $t; X = $x; Y = $y; X2 = $x; Y2 = $y; R = $r; State = 'wait'; Type = 'circle'
+        Els = [Collections.Generic.List[object]]::new(); All = [Collections.Generic.List[object]]::new(); Head = [Collections.Generic.List[object]]::new()
+        Body = [Collections.Generic.List[object]]::new() }
+
+    if ($g.Slider) {
+        $len = 115
+        for ($try = 0; $try -lt 20; $try++) {
+            $ang = $g.Rnd.NextDouble() * 2 * [math]::PI
+            $x2 = $x + [math]::Cos($ang) * $len; $y2 = $y + [math]::Sin($ang) * $len
+            if ($x2 -ge $l -and $x2 -le $rt -and $y2 -ge $tp -and $y2 -le $bt) { break }
+        }
+        $o.X2 = [math]::Min($rt, [math]::Max($l, $x2)); $o.Y2 = [math]::Min($bt, [math]::Max($tp, $y2))
+        $o.Type = 'slider'; $o.D = $G_SLIDE; $o.Parts = 0; $o.TickDone = $false; $o.Track = $false; $o.Ended = $false
+        $track = if ($null -ne $g.TrackOverride) { $g.TrackOverride } else { $tc.Track }
+        foreach ($b in @(@{ C = $g.Border; W = 118 * $k }, @{ C = $track; W = 104 * $k })) {   # body: osu! draws it from these colours
+            $ln = [Windows.Shapes.Line]::new(); $ln.X1 = $x; $ln.Y1 = $y; $ln.X2 = $o.X2; $ln.Y2 = $o.Y2
+            $ln.Stroke = New-Brush $b.C; $ln.StrokeThickness = $b.W; $ln.StrokeStartLineCap = 'Round'; $ln.StrokeEndLineCap = 'Round'; $ln.Opacity = 0
+            [Windows.Controls.Panel]::SetZIndex($ln, $z); [void]$Preview.Children.Add($ln); $o.Els.Add($ln); $o.Body.Add($ln); $o.All.Add($ln)
+        }
+        if ($g.Img['sliderscorepoint']) {
+            $e = New-GEl $g.Img['sliderscorepoint'] $k ($z + 1); Move-GEl $e (($x + $o.X2) / 2) (($y + $o.Y2) / 2); $e.Opacity = 0
+            $o.Tick = $e; $o.Els.Add($e); $o.Body.Add($e); $o.All.Add($e)
+        }
+        $o.Ball = if ($g.Img['sliderb']) { New-GEl $g.Img['sliderb'] $k ($z + 3) } elseif (-not $g.Hidden['sliderb0']) { New-GRing (100 * $k) (B '#55FFFFFF') (B '#FFFFFF') 3 ($z + 3) }
+        $o.Follow = if ($g.Img['sliderfollowcircle']) { New-GEl $g.Img['sliderfollowcircle'] $k ($z + 3) }
+                    elseif (-not $g.Hidden['sliderfollowcircle']) { New-GRing (240 * $k) $null (B '#CCFFFFFF') 3 ($z + 3) }
+        foreach ($e in @($o.Ball, $o.Follow)) { if ($e) { $e.Opacity = 0; $o.All.Add($e) } }
+    }
+
+    # head: hit circle (or slider start circle), overlay, number
+    $useSc = $g.Slider -and $tc.Sc
+    $hc = if ($useSc) { $tc.Sc } else { $tc.Hc }
+    if ($hc) { $o.Head.Add((New-GEl $hc $k ($z + 2))) }
+    elseif (-not $g.Img['default-1'] -and -not $g.Hidden['hitcircle']) { $o.Head.Add((New-GRing (118 * $k) (New-Brush $tc.C) (B '#FFFFFF') (8 * $k) ($z + 2))) }
+    $ov = if ($useSc) { $g.Img['sliderstartcircleoverlay'] } else { $g.Img['hitcircleoverlay'] }
+    if ($ov) { $o.Head.Add((New-GEl $ov $k ($z + 2))) }
+    $ni = $g.Img["default-$($g.Num)"]
+    if ($ni) { $o.NumEl = New-GEl $ni ($k * 0.8) ($z + 2); $o.Head.Add($o.NumEl) }   # osu! draws numbers at 0.8 scale
+    foreach ($e in $o.Head) { Move-GEl $e $x $y; $e.Opacity = 0; $o.Els.Add($e); $o.All.Add($e) }
+    if ($tc.Ap) { $o.Ap = New-GEl $tc.Ap $k 900; Move-GEl $o.Ap $x $y; $o.Ap.Opacity = 0; $o.All.Add($o.Ap) }
+
+    $g.Objs.Add($o)
+    $g.PrevX = $o.X2; $g.PrevY = $o.Y2
+    $g.NextT = $t + $(if ($g.Slider) { $o.D + $G_GAP * 0.85 } else { $G_GAP })
+}
+
+function Add-GJudge($res, $x, $y) {
+    $g = $script:g; $name = "hit$res"
+    if ($g.Hidden[$name]) { return }   # this skin hides it
+    if ($g.Img[$name]) { $e = New-GEl $g.Img[$name] $G_K 950 }
+    else {
+        $e = New-Text $(if ($res) { "$res" } else { 'miss' }) 15 $(switch ($res) { 300 { '#66CCFF' } 100 { '#88DD66' } 50 { '#FFCC55' } default { '#FF5566' } }) 'Bold'
+        $e.Width = 60; $e.Height = 22; $e.TextAlignment = 'Center'
+        $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5); $e.RenderTransform = [Windows.Media.ScaleTransform]::new(1, 1)
+        [Windows.Controls.Panel]::SetZIndex($e, 950); [void]$Preview.Children.Add($e)
+    }
+    Move-GEl $e $x $y
+    $g.Judges.Add(@{ E = $e; At = $g.Sw.Elapsed.TotalMilliseconds; X = $x; Y = $y; Miss = -not $res })
+}
+
+function Add-GResult($res, $x, $y) {
+    $g = $script:g
+    switch ($res) { 300 { $g.N300++ } 100 { $g.N100++ } 50 { $g.N50++ } default { $g.NMiss++ } }
+    Add-GJudge $res $x $y
+}
+
+function Break-GCombo { if ($script:g.Combo -ge 20) { Play-Fx 'break' }; $script:g.Combo = 0 }   # osu! plays combobreak from 20 combo
+
+# a circle (or slider head) is clicked or runs out of time
+function Judge-GHead($o, $now, $res) {
+    $g = $script:g
+    $o.State = 'done'; $o.At = $now; $o.HeadHit = [bool]$res
+    foreach ($e in @($o.Ap, $o.NumEl)) { if ($e) { $Preview.Children.Remove($e) } }   # numbers vanish at once: that's what makes instafade work
+    if ($o.Type -eq 'slider') {
+        if ($res) { $o.Parts++; $g.Combo++; Play-Fx 'hit' } else { Break-GCombo }
+    } else {
+        Add-GResult $res $o.X $o.Y
+        if ($res) { $g.Combo++; Play-Fx 'hit' } else { Break-GCombo }
+    }
+}
+
+function Press-Game($src) {
+    $g = $script:g
+    if (-not $g -or -not $g.Held.Add($src)) { return }
+    $now = $g.Sw.Elapsed.TotalMilliseconds
+    $m = [Windows.Input.Mouse]::GetPosition($Preview)
+    $o = $null; foreach ($c in $g.Objs) { if ($c.State -eq 'wait') { $o = $c; break } }   # only the next object can be hit (notelock)
+    if (-not $o) { return }
+    $dt = $now - $o.T
+    if ($dt -lt - $G_WMISS) { return }   # far too early: ignored, like osu!
+    if ([math]::Sqrt(($m.X - $o.X) * ($m.X - $o.X) + ($m.Y - $o.Y) * ($m.Y - $o.Y)) -gt $o.R) { return }
+    $abs = [math]::Abs($dt)
+    $res = if ($dt -lt - $G_W50) { 0 } elseif ($abs -le $G_W300) { 300 } elseif ($abs -le $G_W100) { 100 } elseif ($abs -le $G_W50) { 50 } else { 0 }
+    Judge-GHead $o $now $res
+}
+
+function Release-Game($src) { if ($script:g) { [void]$script:g.Held.Remove($src) } }
+
+# moves one object along; $true when it's finished and can go
+function Update-GObject($o, $now) {
+    $g = $script:g
+    $dt = $now - $o.T
+    if ($o.State -eq 'wait') {
+        $fade = [math]::Min(1.0, [math]::Max(0.0, ($now - ($o.T - $G_PREEMPT)) / $G_FADEIN))
+        foreach ($e in $o.Els) { $e.Opacity = $fade }
+        if ($o.Ap) { $o.Ap.Opacity = $fade * 0.9; Set-GScale $o.Ap (1 + 3 * [math]::Max(0.0, - $dt) / $G_PREEMPT) }   # 4x down to 1x
+        if ($dt -gt $G_W50) { Judge-GHead $o $now 0 }   # too late
+    }
+    if ($o.State -eq 'done') {
+        $p = ($now - $o.At) / $(if ($o.HeadHit) { 240 } else { 120 })   # hit: grow and fade; miss: quick fade
+        if ($p -le 1.2) { foreach ($e in $o.Head) { $e.Opacity = [math]::Max(0.0, 1 - $p); if ($o.HeadHit) { Set-GScale $e (1 + 0.4 * [math]::Min(1.0, $p)) } } }
+        if ($o.Type -eq 'circle') { return $p -ge 1 }
+    }
+    if ($o.Type -ne 'slider') { return $false }
+
+    $sp = $dt / $o.D
+    if ($sp -ge 0 -and -not $o.Ended) {
+        $s1 = [math]::Min(1.0, $sp)
+        $bx = $o.X + ($o.X2 - $o.X) * $s1; $by = $o.Y + ($o.Y2 - $o.Y) * $s1
+        $dist = [math]::Sqrt(($g.Mx - $bx) * ($g.Mx - $bx) + ($g.My - $by) * ($g.My - $by))
+        $o.Track = $g.Held.Count -gt 0 -and $dist -le $(if ($o.Track) { 2.4 * $o.R } else { $o.R })   # once on, the follow circle gives room
+        if ($o.Ball) { Move-GEl $o.Ball $bx $by; $o.Ball.Opacity = 1 }
+        if ($o.Follow) { Move-GEl $o.Follow $bx $by; $o.Follow.Opacity = $(if ($o.Track) { 1 } else { 0 }) }
+        Set-GSlide $o.Track
+        if (-not $o.TickDone -and $sp -ge 0.5) {
+            $o.TickDone = $true; if ($o.Tick) { $o.Tick.Opacity = 0 }
+            if ($o.Track) { $o.Parts++; $g.Combo++; Play-Fx 'tick' } else { Break-GCombo }   # slider break
+        }
+        if ($sp -ge 1) {
+            $o.Ended = $true; $o.EndAt = $now; Set-GSlide $false
+            if ($o.Track) { $o.Parts++; $g.Combo++; Play-Fx 'hit' }
+            Add-GResult $(switch ($o.Parts) { 3 { 300 } 2 { 100 } 1 { 50 } default { 0 } }) $o.X2 $o.Y2   # head, tick, end
+            foreach ($e in @($o.Ball, $o.Follow)) { if ($e) { $e.Opacity = 0 } }
+        }
+    }
+    if ($o.Ended) {
+        $p = ($now - $o.EndAt) / 200
+        foreach ($e in $o.Body) { $e.Opacity = [math]::Max(0.0, 1 - $p) }
+        return $p -ge 1
+    }
+    $false
+}
+
+# score digits from the skin, or plain text when it has none
+function New-GScore($text, $x, $y, [switch]$Right, [switch]$Bottom) {
+    $g = $script:g; $k = 0.42; $map = @{ '.' = 'score-dot'; '%' = 'score-percent'; 'x' = 'score-x' }
+    $glyphs = @(foreach ($ch in $text.ToCharArray()) { $n = if ($map.ContainsKey([string]$ch)) { $map[[string]$ch] } else { "score-$ch" }; $g.Img[$n] })
+    if (@($glyphs | Where-Object { -not $_ }).Count) {
+        $t = New-Text $text 12 '#F2EEF6' 'SemiBold'; $t.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
+        [Windows.Controls.Canvas]::SetLeft($t, $(if ($Right) { $x - $t.DesiredSize.Width } else { $x }))
+        [Windows.Controls.Canvas]::SetTop($t, $(if ($Bottom) { $y - $t.DesiredSize.Height } else { $y }))
+        [Windows.Controls.Panel]::SetZIndex($t, 940); [void]$Preview.Children.Add($t); return $t
+    }
+    $w = 0; foreach ($i in $glyphs) { $w += $i.Bmp.PixelWidth * $i.Scale * $k }
+    $cx = if ($Right) { $x - $w } else { $x }
+    foreach ($i in $glyphs) {   # one element per glyph, collected by the caller
+        $gw = $i.Bmp.PixelWidth * $i.Scale * $k; $gh = $i.Bmp.PixelHeight * $i.Scale * $k
+        $e = Add-PreviewImage $i ($cx + $gw / 2) $(if ($Bottom) { $y - $gh / 2 } else { $y + $gh / 2 }) $k
+        [Windows.Controls.Panel]::SetZIndex($e, 940); $cx += $gw; $e
+    }
+}
+
+function Update-GHud {
+    $g = $script:g
+    $n = $g.N300 + $g.N100 + $g.N50 + $g.NMiss
+    $acc = if ($n) { 100.0 * (300 * $g.N300 + 100 * $g.N100 + 50 * $g.N50) / (300 * $n) } else { 100.0 }
+    $accT = $acc.ToString('0.00', [Globalization.CultureInfo]::InvariantCulture) + '%'
+    $a = Get-GArea
+    $key = "$($g.Combo)|$accT|$([int]$a.L)|$([int]$a.T)|$([int]$a.R)|$([int]$a.B)"
+    if ($key -eq $g.HudKey) { return }
+    $g.HudKey = $key
+    foreach ($e in $g.Hud) { $Preview.Children.Remove($e) }
+    $g.Hud = @(New-GScore "$($g.Combo)x" ($a.L + 6) ($a.B - 4) -Bottom) + @(New-GScore $accT ($a.R - 6) ($a.T + 4) -Right)
+}
+
+function Update-GCursor($now) {
+    $g = $script:g; $x = $g.Mx; $y = $g.My
+    $target = if ($g.Expand -and $g.Held.Count) { 1.3 } else { 1.0 }
+    $g.CurScale += ($target - $g.CurScale) * 0.4
+    if ($g.Rotate) { $g.Angle = ($g.Angle + ($now - $g.LastMs) * 0.03) % 360 }   # ponytail: ~12 s per turn, roughly stable's spin
+    $g.LastMs = $now
+    $off = if ($g.Centre) { 0 } else { $g.Cur.Width / 2 }   # CursorCentre: 0 puts the image's top-left on the pointer
+    Move-GEl $g.Cur ($x + $off) ($y + $off); $g.CurS.ScaleX = $g.CurScale; $g.CurS.ScaleY = $g.CurScale; $g.CurR.Angle = $g.Angle
+    if ($g.Mid) { Move-GEl $g.Mid ($x + $off) ($y + $off) }
+    if (-not $g.Trail.Count) { return }
+    $g.Hist.Insert(0, [double[]]@($x, $y, $now))
+    if ($g.Hist.Count -gt $g.Trail.Count) { $g.Hist.RemoveAt($g.Hist.Count - 1) }
+    for ($i = 0; $i -lt $g.Trail.Count; $i++) {
+        $e = $g.Trail[$i]
+        if ($i -ge $g.Hist.Count) { $e.Opacity = 0; continue }
+        $h = $g.Hist[$i]; Move-GEl $e ($h[0] + $off) ($h[1] + $off)
+        $e.Opacity = [math]::Max(0.0, 1 - ($now - $h[2]) / 160) * 0.85
+    }
+}
+
+# one frame (about 60 per second, only while the mouse is over the preview)
+function Step-Game {
+    $g = $script:g; if (-not $g) { return }
+    $now = $g.Sw.Elapsed.TotalMilliseconds
+    if ($now - $g.LastStep -lt 15) { return }   # at most ~60 frames a second, even on 144 / 240 Hz screens
+    $g.LastStep = $now
+    $m = [Windows.Input.Mouse]::GetPosition($Preview); $g.Mx = $m.X; $g.My = $m.Y
+    while ($now -ge $g.NextT - $G_PREEMPT) { New-GObject $g.NextT }
+    for ($i = $g.Objs.Count - 1; $i -ge 0; $i--) {
+        $o = $g.Objs[$i]
+        if (Update-GObject $o $now) { foreach ($e in $o.All) { $Preview.Children.Remove($e) }; $g.Objs.RemoveAt($i) }
+    }
+    for ($i = $g.Judges.Count - 1; $i -ge 0; $i--) {
+        $j = $g.Judges[$i]; $age = $now - $j.At
+        if ($age -ge 600) { $Preview.Children.Remove($j.E); $g.Judges.RemoveAt($i); continue }
+        if ($j.Miss) { Move-GEl $j.E $j.X ($j.Y + $age * 0.03) }   # misses drop a little
+        else { Set-GScale $j.E $(if ($age -lt 100) { 0.7 + 0.3 * $age / 100 } else { 1 }) }   # others pop in
+        $j.E.Opacity = if ($age -gt 400) { 1 - ($age - 400) / 200 } else { 1 }
+    }
+    Update-GHud
+    Update-GCursor $now
+}
+
 # redraws the preview for what you're looking at: the selected group (and element); the approach circle animates only while the window is active
 function Update-Preview {
+    if ($script:g) { return }   # play mode owns the preview while the mouse is over it
     $Preview.Children.Clear(); $script:apScale = $null
     $sk = $script:selKey
     $g = if ($script:view -eq 'cat') { $script:cat } else { 'Circles' }
@@ -1628,7 +2029,7 @@ try {
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -1718,36 +2119,48 @@ try {
     $HideHp.Add_Click({ Hide-HpBar })
     $ModuleBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Skin-Studio/blob/main/docs/MODULE.md' })
     $script:soundCopies = @{}
-    $PvBox.Add_MouseLeftButtonDown({ Invoke-PreviewHit })
+    # play mode: runs only while the mouse is over the preview; stops when it leaves or you switch to another window (osu!)
+    $script:gFrame = [EventHandler] { try { Step-Game } catch { $msg = $_.Exception.Message; Stop-Game; $Status.Text = "Play mode stopped: $msg" } }
+    $PvBox.Add_MouseEnter({ if ($win.IsActive -and -not $script:pvDrag) { Start-Game } })
+    $PvBox.Add_MouseLeave({ Stop-Game })
+    $SideBtn.Add_Click({ Switch-Sidebar })
+    $PaceSlider.Add_ValueChanged({ $v = $PaceSlider.Value; $PaceText.Text = 'AR ' + $v.ToString('0.#', [Globalization.CultureInfo]::InvariantCulture) + $(if ($v -lt 4) { ' slow' } elseif ($v -gt 7) { ' fast' } else { '' }) })
+    $PvBox.Add_MouseLeftButtonDown({ param($s, $e) if ($script:g) { Press-Game 'L'; $e.Handled = $true } else { Invoke-PreviewHit } })
+    $PvBox.Add_MouseLeftButtonUp({ Release-Game 'L' })
     $StopSnd.Add_Click({ Stop-Sound })
     $script:pvZoom = 1.0; $script:pvOx = 0.0; $script:pvOy = 0.0; $script:pvDrag = $null
     $ZoomIn.Add_Click({ Invoke-PvZoom 1.25 })
     $ZoomOut.Add_Click({ Invoke-PvZoom 0.8 })
     $ZoomReset.Add_Click({ $script:pvZoom = 1.0; $script:pvOx = 0.0; $script:pvOy = 0.0; Set-PvView })
     $PvBox.Add_MouseWheel({ param($s, $e) $p = $e.GetPosition($PvBox); Invoke-PvZoom $(if ($e.Delta -gt 0) { 1.2 } else { 1 / 1.2 }) $p.X $p.Y; $e.Handled = $true })
-    $PvBox.Add_MouseRightButtonDown({ param($s, $e) $script:pvDrag = @{ P = $e.GetPosition($PvBox); X = $script:pvOx; Y = $script:pvOy }; [void]$PvBox.CaptureMouse(); $PvBox.Cursor = 'SizeAll' })
+    $PvBox.Add_MouseRightButtonDown({ param($s, $e) if ($script:g) { Press-Game 'R'; $e.Handled = $true; return }; $script:pvDrag =@{ P = $e.GetPosition($PvBox); X = $script:pvOx; Y = $script:pvOy }; [void]$PvBox.CaptureMouse(); $PvBox.Cursor = 'SizeAll' })
     $PvBox.Add_MouseMove({ param($s, $e)
             if (-not $script:pvDrag) { return }
             $p = $e.GetPosition($PvBox); $script:pvOx = $script:pvDrag.X + $p.X - $script:pvDrag.P.X; $script:pvOy = $script:pvDrag.Y + $p.Y - $script:pvDrag.P.Y; Set-PvView })
-    $PvBox.Add_MouseRightButtonUp({ $script:pvDrag = $null; $PvBox.ReleaseMouseCapture(); $PvBox.Cursor = 'Hand' })
+    $PvBox.Add_MouseRightButtonUp({ if ($script:g) { Release-Game 'R'; return }; $script:pvDrag = $null; $PvBox.ReleaseMouseCapture(); $PvBox.Cursor = 'Hand' })
     $PvBox.Add_SizeChanged({ Set-PvView })
-    $PvGrip.Add_DragDelta({ param($s, $e) $PvBox.Height = [math]::Min(560, [math]::Max(150, $PvBox.Height + $e.VerticalChange)) })
+    $PvGrip.Add_DragDelta({ param($s, $e) $PvBox.Height = [math]::Min(560.0, [math]::Max(150.0, $PvBox.Height + $e.VerticalChange)) })
     $SaveNew.Add_Click({ Save-NewSkin })
     $Overwrite.Add_Click({ Save-OverBase })
     $ExportOsk.Add_Click({ Export-Osk })
     $win.Add_Activated({ Start-PreviewAnim })
-    $win.Add_Deactivated({ Stop-PreviewAnim })   # no animation while you're in osu!, so it costs nothing in the background
+    $win.Add_Deactivated({ Stop-Game; Stop-PreviewAnim })   # nothing runs while you're in osu!, so it costs nothing in the background
     $AiModels.Add_SelectionChanged({ if ($AiModels.SelectedItem) { $AiModel.Text = $AiModels.SelectedItem; $AiModels.Visibility = 'Collapsed' } })
     $win.Add_KeyDown({
             param($s, $e)
             if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin; return }
             if ($e.Key -eq 'Escape') { Stop-Sound; return }
+            if ($e.Key -eq 'B' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Switch-Sidebar; return }
             # Z / X tap like in game, unless you're typing somewhere
             $typing = [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.TextBox] -or [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.PasswordBox]
-            if (($e.Key -eq 'Z' -or $e.Key -eq 'X') -and -not $e.IsRepeat -and -not $typing) { $e.Handled = $true; Invoke-PreviewHit }
+            if (($e.Key -eq 'Z' -or $e.Key -eq 'X') -and -not $e.IsRepeat -and -not $typing) {
+                $e.Handled = $true
+                if ($script:g) { Press-Game "$($e.Key)" } else { Invoke-PreviewHit }
+            }
         })
+    $win.Add_KeyUp({ param($s, $e) if ($e.Key -eq 'Z' -or $e.Key -eq 'X') { Release-Game "$($e.Key)" } })
     $win.Add_SourceInitialized({ try { [Px]::DarkTitle([Windows.Interop.WindowInteropHelper]::new($win).Handle, 0x001C1417) } catch {} })
-    $win.Add_Closed({ $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
+    $win.Add_Closed({ Stop-Game; if ($script:gAssets) { foreach ($pool in $script:gAssets.Fx.Values) { foreach ($p in $pool) { $p.Dispose() } } }; $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
 
     Show-IniForm
     $blank.IsChecked = $true   # triggers Set-Base with the template
