@@ -15,6 +15,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - About 180 elements in 9 groups. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
 - **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
 - The skin list on the left can be resized (drag the gap next to it) or hidden with the menu button or **Ctrl+B**, to give the elements more room.
+- **Select several elements:** Ctrl+click adds or removes one, Shift+click adds a range. None, Use, Import, Reset and the Designer recolor then change all of them at once (Use takes each one the skin has). Works across groups and in search results.
 - The preview and selected-element panel on the right can be resized too: drag the gap to its left.
 - The selected-element panel has its own search: type part of a skin's name to list only those skins. It stays while you click other elements, so you can quickly take several parts from one skin.
 - **Search elements** (above the groups, or **Ctrl+F**) finds any element by name in every group, e.g. `cursor`, `hit300`, `clap`.

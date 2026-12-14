@@ -83,7 +83,7 @@ $TEMPLATE_INI = '[General]', 'Name: My Skin', 'Author: ', 'Version: 2.7', 'Curso
 
 $script:over = @{}          # element key -> @{ Files = full paths; Label = where it came from }
 $script:ini = [Collections.Generic.List[string]]::new()
-$script:baseDir = $null; $script:selKey = $null; $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
+$script:baseDir = $null; $script:selKey = $null; $script:selKeys = [Collections.Generic.List[string]]::new(); $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
 $script:work = Join-Path $env:TEMP "osu-skin-studio\$PID"
 $settingsFile = Join-Path $PSScriptRoot 'settings.txt'
 
@@ -953,7 +953,8 @@ function New-ElemRow($key, $note) {
     $row = [Windows.Controls.Border]::new(); $row.Style = $win.Resources['Tile']
     $row.Width = 136; $row.Padding = [Windows.Thickness]::new(8, 10, 8, 8); $row.Margin = [Windows.Thickness]::new(0, 0, 10, 10)
     $row.BorderThickness = [Windows.Thickness]::new(2); $row.Tag = $key
-    $row.BorderBrush = B $(if ($key -eq $script:selKey) { '#FF66AB' } else { '#00000000' })
+    $row.BorderBrush = B $(if ($script:selKeys.Contains([string]$key)) { '#FF66AB' } else { '#00000000' })
+    $row.ToolTip = 'Click to select. Ctrl+click adds or removes it, Shift+click adds a range, so one choice changes them all.'
 
     $stack = [Windows.Controls.StackPanel]::new()
     $pv = New-Preview $key $files[0] 60; $pv.HorizontalAlignment = 'Center'; $pv.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
@@ -984,6 +985,8 @@ function Show-Category {
 }
 
 function Show-Candidates {
+    if ($script:selKeys.Count -gt 1) { Show-MultiCandidates; return }
+    $SelTitle.ToolTip = $null
     $CandList.Children.Clear()
     $k = $script:selKey
     $SelTitle.Text = $k
@@ -1041,7 +1044,75 @@ function Show-Candidates {
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
 
-function Select-Element($key) { $script:selKey = $key; Show-List; Show-Candidates; Update-Preview }
+# plain click selects one element; Ctrl+click adds/removes, Shift+click adds the range from the last one clicked
+# several elements selected: each choice applies to all of them (a skin's version where it has one)
+function Show-MultiCandidates {
+    $CandList.Children.Clear()
+    $keys = @($script:selKeys)
+    $SelTitle.Text = "$($keys.Count) elements selected"; $SelTitle.ToolTip = $keys -join ', '
+    $ImportBtn.IsEnabled = $true
+    $ResetBtn.IsEnabled = [bool]@($keys | Where-Object { $script:over.ContainsKey($_) }).Count
+    $imgs = @($keys | Where-Object { -not (Test-Sound $_) }).Count
+    $TintTarget.Text = if ($imgs) { "Recolors $imgs selected image(s)" } else { 'Select an image element in Elements first.' }
+    $hint = New-Text ($keys -join ', ') 11 '#8F86A0'; $hint.TextWrapping = 'Wrap'; $hint.Margin = [Windows.Thickness]::new(2, 0, 2, 10)
+    [void]$CandList.Children.Add($hint)
+    $cards = @(@{ Name = 'None'; Sub = 'hides images, mutes sounds'; Tag = 'none' })
+    $cq = $CandSearch.Text.Trim().ToLowerInvariant()
+    foreach ($d in $script:skinDirs) {
+        if ($cq -and -not $d.Name.ToLowerInvariant().Contains($cq)) { continue }
+        $have = @(foreach ($k in $keys) { $f = @(Find-Element $d.FullName $k); if ($f.Count) { @{ K = $k; F = $f } } })
+        if (-not $have.Count) { continue }
+        $isBase = $d.FullName -eq $script:baseDir
+        $cards += @{ Name = $(if ($isBase) { "$($d.Name)  (base)" } else { $d.Name }); Sub = "has $($have.Count) of $($keys.Count)"; Tag = @{ Have = $have; Dir = $d.FullName; Skin = $d.Name } }
+    }
+    foreach ($c in $cards) {
+        $card = [Windows.Controls.Border]::new(); $card.Style = $win.Resources['Tile']; $card.Cursor = 'Arrow'
+        $card.Padding = [Windows.Thickness]::new(8); $card.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
+        $row = [Windows.Controls.DockPanel]::new()
+        if ($c.Tag -eq 'none') {
+            $pv = [Windows.Controls.Border]::new(); $pv.Width = 40; $pv.Height = 40; $pv.CornerRadius = [Windows.CornerRadius]::new(6); $pv.Background = B '#15121A'
+            $x = [Windows.Controls.TextBlock]::new(); $x.Style = $win.Resources['Icon']; $x.Text = [string][char]0xE711; $x.Margin = [Windows.Thickness]::new(0)
+            $x.HorizontalAlignment = 'Center'; $x.Foreground = B '#7E7590'; $pv.Child = $x
+        } else { $h = $c.Tag.Have[0]; $pv = New-Preview $h.K $h.F[0] 40 }
+        $pv.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
+        [Windows.Controls.DockPanel]::SetDock($pv, 'Left'); [void]$row.Children.Add($pv)
+        $use = [Windows.Controls.Button]::new(); $use.Content = 'Use'; $use.Padding = [Windows.Thickness]::new(14, 6, 14, 6); $use.Tag = $c.Tag
+        $use.ToolTip = if ($c.Tag -eq 'none') { 'Hide / mute every selected element' } else { "Use this skin's version of each selected element it has; the rest keep their current source" }
+        $use.Add_Click({
+                param($s)
+                if ($s.Tag -eq 'none') { foreach ($k in @($script:selKeys)) { Set-Override $k (New-EmptyElement $k) 'None (hidden)' -Quiet }; $msg = "Set $($script:selKeys.Count) elements to None." }
+                else {
+                    foreach ($h in $s.Tag.Have) { if ($s.Tag.Dir -eq $script:baseDir) { [void]$script:over.Remove($h.K) } else { Set-Override $h.K $h.F "from $($s.Tag.Skin)" -Quiet } }
+                    $msg = "Took $(@($s.Tag.Have).Count) of $($script:selKeys.Count) selected elements from $($s.Tag.Skin)."
+                }
+                Update-All; $Status.Text = $msg
+            })
+        [Windows.Controls.DockPanel]::SetDock($use, 'Right'); [void]$row.Children.Add($use)
+        $txt = [Windows.Controls.StackPanel]::new(); $txt.VerticalAlignment = 'Center'
+        $nm = New-Text $c.Name 12 '#E6E0EC' 'SemiBold'; $nm.ToolTip = $c.Name
+        [void]$txt.Children.Add($nm); [void]$txt.Children.Add((New-Text $c.Sub 11 '#8F86A0'))
+        [void]$row.Children.Add($txt)
+        $card.Child = $row
+        [void]$CandList.Children.Add($card)
+    }
+    if ($cards.Count -eq 1) { $t = New-Text $(if ($cq) { "No skin named like '$($CandSearch.Text.Trim())' has any of these." } else { 'None of your skins has any of these.' }) 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
+}
+
+function Select-Element($key) {
+    $mod = [Windows.Input.Keyboard]::Modifiers
+    if ($mod -band [Windows.Input.ModifierKeys]::Control) {
+        if (-not $script:selKeys.Contains($key)) { $script:selKeys.Add($key) }
+        elseif ($script:selKeys.Count -gt 1) { [void]$script:selKeys.Remove($key); $key = $script:selKeys[$script:selKeys.Count - 1] }
+    } elseif (($mod -band [Windows.Input.ModifierKeys]::Shift) -and $script:selKey) {
+        $order = @(foreach ($c in $ElemList.Children) { if ($c -is [Windows.Controls.WrapPanel]) { foreach ($x in $c.Children) { [string]$x.Tag } } })
+        $a = [array]::IndexOf($order, [string]$script:selKey); $b = [array]::IndexOf($order, [string]$key)
+        $range = if ($a -ge 0 -and $b -ge 0) { $order[([math]::Min($a, $b))..([math]::Max($a, $b))] } else { @($key) }
+        foreach ($x in $range) { if (-not $script:selKeys.Contains($x)) { $script:selKeys.Add($x) } }
+    } else { $script:selKeys.Clear(); $script:selKeys.Add($key) }
+    $script:selKey = $key
+    Show-List; Show-Candidates; Update-Preview
+    if ($script:selKeys.Count -gt 1) { $Status.Text = "$($script:selKeys.Count) elements selected. None, Use, Import, Reset and Designer recolor now change all of them." }
+}
 
 function Show-List { switch ($script:view) { 'missing' { Show-Missing } 'search' { Show-Search } default { Show-Category } } }
 
@@ -1117,23 +1188,30 @@ function Use-StarterTemplate {
 }
 
 function Reset-Selected {
-    [void]$script:over.Remove($script:selKey)
+    foreach ($k in @($script:selKeys)) { [void]$script:over.Remove($k) }
     Update-All
 }
 
 function Import-ForSelected {
-    $k = $script:selKey
+    # one file for every selected element of the same kind (sound or image) as the last one clicked
+    $k = $script:selKey; $snd = Test-Sound $k
+    $keys = @($script:selKeys | Where-Object { (Test-Sound $_) -eq $snd })
     $dlg = [Microsoft.Win32.OpenFileDialog]::new()
-    $dlg.Filter = if (Test-Sound $k) { 'Sounds (wav, ogg, mp3)|*.wav;*.ogg;*.mp3' } else { 'Images|*.png;*.jpg;*.jpeg' }
+    $dlg.Filter = if ($snd) { 'Sounds (wav, ogg, mp3)|*.wav;*.ogg;*.mp3' } else { 'Images|*.png;*.jpg;*.jpeg' }
     if ($dlg.ShowDialog() -ne $true) { return }
     $leaf = [IO.Path]::GetFileName($dlg.FileName)
-    if (Test-Sound $k) {
-        $dest = Join-Path (New-WorkDir) ($k + [IO.Path]::GetExtension($dlg.FileName).ToLower())
-        [IO.File]::Copy($dlg.FileName, $dest)
-        Set-Override $k @($dest) "imported $leaf"
+    if ($snd) {
+        foreach ($x in $keys) {
+            $dest = Join-Path (New-WorkDir) ($x + [IO.Path]::GetExtension($dlg.FileName).ToLower())
+            [IO.File]::Copy($dlg.FileName, $dest)
+            Set-Override $x @($dest) "imported $leaf" -Quiet
+        }
     } else {
-        Set-Override $k (Save-Pair (Read-Bitmap $dlg.FileName) $k) "imported $leaf (as @2x)"
+        $bmp = Read-Bitmap $dlg.FileName
+        foreach ($x in $keys) { Set-Override $x (Save-Pair $bmp $x) "imported $leaf (as @2x)" -Quiet }
     }
+    Update-All
+    if ($keys.Count -gt 1) { $Status.Text = "Imported $leaf into $($keys.Count) elements." }
 }
 
 function Show-IniForm {
@@ -1864,14 +1942,20 @@ function Stop-PreviewAnim {
 }
 
 function Invoke-Tint {
-    $k = $script:selKey
-    if (-not $k -or (Test-Sound $k)) { $Status.Text = 'Select an image element in the Elements tab first.'; return }
-    $f = @(Get-Current $k)[0]
-    if (-not $f) { $Status.Text = "$k isn't in this skin, so there is nothing to recolor. Pick or import it first."; return }
-    $out = Get-Tinted (Read-Bitmap $f) (Get-Col $TintColor) $TintStrength.Value
-    $TintPrev.Source = $out
-    $files = if ($f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
-    Set-Override $k $files 'recolored in Designer'
+    $keys = @($script:selKeys | Where-Object { -not (Test-Sound $_) })
+    if (-not $keys.Count) { $Status.Text = 'Select an image element in the Elements tab first.'; return }
+    $n = 0
+    foreach ($k in $keys) {
+        $f = @(Get-Current $k)[0]
+        if (-not $f) { continue }
+        $out = Get-Tinted (Read-Bitmap $f) (Get-Col $TintColor) $TintStrength.Value
+        $TintPrev.Source = $out
+        $files = if ($f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
+        Set-Override $k $files 'recolored in Designer' -Quiet; $n++
+    }
+    if (-not $n) { $Status.Text = "$($keys -join ', ') isn't in this skin, so there is nothing to recolor. Pick or import it first."; return }
+    Update-All
+    $Status.Text = "Recolored $n element(s)."
 }
 
 function Get-SafeName { ($NewName.Text.Trim() -replace '[\\/:*?"<>|]', '_').TrimEnd('.') }
