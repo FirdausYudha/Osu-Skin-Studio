@@ -14,6 +14,32 @@ public static class Px {
             p[i + 2] = (byte)(p[i + 2] * (1 - k) + r * l * k);
         }
     }
+    // bytes of picture data in a PNG (its IDAT chunks): blank frames score low even when stuffed with metadata
+    public static long Ink(byte[] d) {
+        if (d.Length < 8 || d[0] != 0x89) return d.Length;
+        long sum = 0;
+        for (long i = 8; i + 8 <= d.Length; ) {
+            long n = ((long)d[i] << 24) | ((long)d[i + 1] << 16) | ((long)d[i + 2] << 8) | d[i + 3];
+            if (d[i + 4] == 'I' && d[i + 5] == 'D') sum += n;
+            i += 12 + n;
+        }
+        return sum;
+    }
+    // multiply by a colour, the way osu! applies combo colours (white = unchanged)
+    public static void Mul(byte[] p, byte r, byte g, byte b) {
+        for (int i = 0; i < p.Length; i += 4) {
+            p[i] = (byte)(p[i] * b / 255); p[i + 1] = (byte)(p[i + 1] * g / 255); p[i + 2] = (byte)(p[i + 2] * r / 255);
+        }
+    }
+    // paint in exactly this colour, keeping the shading: the brightest visible pixel gets the full colour
+    public static void Paint(byte[] p, byte r, byte g, byte b) {
+        double max = 1;
+        for (int i = 0; i < p.Length; i += 4) if (p[i + 3] > 8) max = System.Math.Max(max, p[i] * 0.114 + p[i + 1] * 0.587 + p[i + 2] * 0.299);
+        for (int i = 0; i < p.Length; i += 4) {
+            double l = System.Math.Min(1, (p[i] * 0.114 + p[i + 1] * 0.587 + p[i + 2] * 0.299) / max);
+            p[i] = (byte)(b * l + 0.5); p[i + 1] = (byte)(g * l + 0.5); p[i + 2] = (byte)(r * l + 0.5);
+        }
+    }
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(System.IntPtr h, int attr, ref int value, int size);
     // dark title bar (Windows 10/11) coloured like the window (Windows 11)
@@ -83,7 +109,7 @@ $TEMPLATE_INI = '[General]', 'Name: My Skin', 'Author: ', 'Version: 2.7', 'Curso
 
 $script:over = @{}          # element key -> @{ Files = full paths; Label = where it came from }
 $script:ini = [Collections.Generic.List[string]]::new()
-$script:baseDir = $null; $script:selKey = $null; $script:selKeys = [Collections.Generic.List[string]]::new(); $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
+$script:baseDir = $null; $script:selKey = $null; $script:selKeys = [Collections.Generic.List[string]]::new(); $script:ownAp = $null; $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
 $script:work = Join-Path $env:TEMP "osu-skin-studio\$PID"
 $settingsFile = Join-Path $PSScriptRoot 'settings.txt'
 
@@ -99,7 +125,24 @@ function Get-ElementNames($key) {
 function Find-Element($dir, $key) {
     if (-not $dir) { return @() }
     $found = @(foreach ($n in Get-ElementNames $key) { $p = Join-Path $dir $n; if ([IO.File]::Exists($p)) { $p } })
-    if (Test-Sound $key) { @($found | Select-Object -First 1) } else { $found }
+    if (Test-Sound $key) { return @($found | Select-Object -First 1) }
+    # animation (key-0.png, key-1.png, ...): osu! plays it instead of the plain image, so the frames come first
+    if ([IO.File]::Exists((Join-Path $dir "$key-0.png")) -or [IO.File]::Exists((Join-Path $dir "$key-0@2x.png"))) {
+        $re = "^$([regex]::Escape($key))-(\d+)(@2x)?\.png$"
+        $frames = foreach ($f in [IO.Directory]::GetFiles($dir, "$key-*.png")) { if ([IO.Path]::GetFileName($f) -match $re) { [pscustomobject]@{ F = $f; N = [int]$Matches[1]; Sd = -not $Matches[2] } } }
+        $found = @($frames | Sort-Object N, Sd | ForEach-Object F) + $found
+    }
+    $found
+}
+
+function Get-Frames($files, $key) { $re = "^$([regex]::Escape($key))-\d+(@2x)?\.png$"; foreach ($f in $files) { if ([IO.Path]::GetFileName($f) -match $re) { $f } } }
+
+# the file that shows an element best: the one with the most in it (animations often start with blank or faint frames)
+function Get-Thumb($files) {
+    $files = @($files); if ($files.Count -lt 2) { return $files[0] }
+    $best = $files[0]; $max = -1
+    foreach ($f in $files) { $n = [Px]::Ink([IO.File]::ReadAllBytes($f)); if ($n -gt $max) { $max = $n; $best = $f } }
+    $best
 }
 
 function Get-Current($key) {
@@ -112,6 +155,12 @@ function Get-Ini($key) {
 }
 
 # set or remove (empty value) a key inside a section, creating the section if needed
+function Get-IniColor($key, $default) {
+    $p = @(((Get-Ini $key) -replace '//.*').Trim() -split '\s*,\s*')   # some skins put a // comment after the colour
+    if ($p.Count -lt 3) { return $default }
+    try { [Windows.Media.Color]::FromRgb([byte]$p[0], [byte]$p[1], [byte]$p[2]) } catch { $default }
+}
+
 function Set-Ini($section, $key, $value) {
     $lines = $script:ini
     $sec = -1; $end = $lines.Count
@@ -268,6 +317,7 @@ if ($SelfTest) {
     Assert ((Get-Ini 'Author') -eq 'me') 'add key'
     Assert ((Get-Ini 'Combo1') -eq '9,9,9') 'replace key'
     Assert ((Get-Ini 'Combo2') -eq '4,5,6') 'add key to second section'
+    Set-Ini 'Colours' 'Combo3' '206, 188, 178 // #CEBCB2'; Assert ((Get-IniColor 'Combo3' $null).B -eq 178) 'colour with a comment'
     Assert ((Get-Ini 'Name') -eq '') 'remove key'
     Assert ($script:ini.IndexOf('Author: me') -lt $script:ini.IndexOf('[Colours]')) 'key stays in its section'
     Assert ($script:ini.Contains('[Fonts]')) 'new section'
@@ -279,6 +329,7 @@ if ($SelfTest) {
     Assert (@(Find-Element $base 'normal-hitclap')[0] -like '*.ogg') 'find sound'
     Assert (@(Find-Element $base 'cursor').Count -eq 2) 'find @2x and SD image'
     Assert (@(Find-Element $base 'hit0').Count -eq 0) 'missing element'
+    Assert ((@(Find-Element $base 'hit300') | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ',' -eq 'hit300-0.png,hit300-1.png') 'animation frames found in order'
 
     $script:baseDir = $base; $script:work = Join-Path $t 'work'
     $script:over['cursor'] = @{ Files = (Save-Pair (New-Canvas 64 64 { param($dc) }) 'cursor'); Label = 'test' }
@@ -293,6 +344,8 @@ if ($SelfTest) {
     Assert ([IO.File]::Exists((Join-Path $out 'normal-hitclap.ogg'))) 'base files copied'
     Assert (-not [IO.File]::Exists((Join-Path $out 'hit300-0.png'))) 'animated frames removed'
     Assert ((Get-Content -LiteralPath (Join-Path $out 'skin.ini')) -contains 'Author: me') 'skin.ini written'
+    $px = [byte[]](200, 100, 50, 128); [Px]::Mul($px, 255, 255, 255); Assert (($px -join ',') -eq '200,100,50,128') 'white combo colour changes nothing'
+    [Px]::Mul($px, 0, 255, 51); Assert (($px -join ',') -eq '40,100,0,128') 'combo colour multiplies'
     $g = New-Glyph '7' 'Segoe UI Black' 64 ([Windows.Media.Colors]::White) ([Windows.Media.Colors]::Black)
     Assert ($g.PixelWidth -gt 20 -and $g.PixelHeight -gt 40) 'number glyph renders'
     Remove-Item -LiteralPath $t -Recurse -Force
@@ -714,13 +767,15 @@ $xaml = @'
       <Border Style="{StaticResource Card}">
        <StackPanel>
         <TextBlock Text="Hit circles" Style="{StaticResource CardTitle}"/>
-        <TextBlock Text="The circle is white so osu! tints it with your combo colours." Style="{StaticResource Hint}"/>
+        <TextBlock Text="osu! tints the circle and the approach circle with your combo colours." Style="{StaticResource Hint}"/>
         <Image x:Name="HcPrev" Width="96" Height="96" Margin="0,10"/>
         <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
          <TextBlock Text="Ring" Style="{StaticResource FieldLabel}"/><Border x:Name="HcRing" Style="{StaticResource Swatch}" Tag="#FFFFFF"/>
          <TextBlock Text="Approach" Style="{StaticResource FieldLabel}" Width="62"/><Border x:Name="HcApproach" Style="{StaticResource Swatch}" Tag="#FFFFFF"/>
         </StackPanel>
         <DockPanel><TextBlock Text="Ring width" Style="{StaticResource FieldLabel}"/><Slider x:Name="HcWidth" Minimum="4" Maximum="30" Value="14"/></DockPanel>
+        <CheckBox x:Name="HcOwnAp" Content="Approach circle in its own colour" Margin="0,0,0,6"
+                  ToolTip="Uses the Approach colour above exactly, with any skin's circles. osu! always tints both circles with the combo colour, so this makes the combo colours white and paints the colours into the images. Limits: every circle uses your Combo1 colour, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!."/>
         <CheckBox x:Name="HcInstafade" Content="Instafade: gone the moment you hit"
                   ToolTip="The circle is drawn inside the number images, which osu! removes instantly on hit, so there is no fade or grow effect. Limits: every circle uses your Combo1 colour, and combos above 9 show only their last digit. Uses the font and colours from the Numbers card."/>
         <Button x:Name="HcGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
@@ -957,9 +1012,9 @@ function New-ElemRow($key, $note) {
     $row.ToolTip = 'Click to select. Ctrl+click adds or removes it, Shift+click adds a range, so one choice changes them all.'
 
     $stack = [Windows.Controls.StackPanel]::new()
-    $pv = New-Preview $key $files[0] 60; $pv.HorizontalAlignment = 'Center'; $pv.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
+    $pv = New-Preview $key (Get-Thumb $files) 60; $pv.HorizontalAlignment = 'Center'; $pv.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
     [void]$stack.Children.Add($pv)
-    $name = New-Text $key 12 '#F2EEF6' 'SemiBold'; $name.HorizontalAlignment = 'Center'; $name.ToolTip = $key
+    $name = New-Text $(if ($key -eq 'followpoint') { 'followpoint (line)' } else { $key }) 12 '#F2EEF6' 'SemiBold'; $name.HorizontalAlignment = 'Center'; $name.ToolTip = if ($key -eq 'followpoint') { 'followpoint: the guide line from one circle to the next' } else { $key }
     [void]$stack.Children.Add($name)
     $src = if ($note) { New-Text 'no @2x: blurry in HD' 11 '#FFB366' }
            elseif ($script:over.ContainsKey($key)) { New-Text $script:over[$key].Label 11 '#FF85BC' }
@@ -979,8 +1034,21 @@ function New-TileGrid($keys, $note) {
     $wp
 }
 
+# instafade and the approach colour are made in Designer, not picked per element: point there from where people look for them
+function Add-CircleShortcut {
+    $b = [Windows.Controls.Button]::new(); $b.Style = $win.Resources['Ghost']; $b.Padding = [Windows.Thickness]::new(14, 8, 14, 8)
+    $b.HorizontalAlignment = 'Left'; $b.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
+    $b.Content = 'Instafade and approach circle colour: open Designer'
+    $b.Add_Click({
+            foreach ($rb in $TabPanel.Children) { if ($rb.Tag -eq 'DesignPanel') { $rb.IsChecked = $true } }
+            $DesignPanel.UpdateLayout(); $HcInstafade.BringIntoView()
+        })
+    [void]$ElemList.Children.Add($b)
+}
+
 function Show-Category {
     $ElemList.Children.Clear()
+    if ($script:cat -eq 'Circles') { Add-CircleShortcut }
     [void]$ElemList.Children.Add((New-TileGrid $CATALOG[$script:cat]))
 }
 
@@ -1021,7 +1089,7 @@ function Show-Candidates {
         $card = [Windows.Controls.Border]::new(); $card.Style = $win.Resources['Tile']; $card.Cursor = 'Arrow'
         $card.Padding = [Windows.Thickness]::new(8); $card.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
         $row = [Windows.Controls.DockPanel]::new()
-        $pv = New-Preview $k $files[0] 40; $pv.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
+        $pv = New-Preview $k (Get-Thumb $files) 40; $pv.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
         [Windows.Controls.DockPanel]::SetDock($pv, 'Left'); [void]$row.Children.Add($pv)
         $use = [Windows.Controls.Button]::new(); $use.Content = 'Use'; $use.Padding = [Windows.Thickness]::new(14, 6, 14, 6)
         $use.Tag = @{ Files = $files; Label = "from $($d.Name)"; Dir = $d.FullName }; $use.ToolTip = "Use $k from this skin"
@@ -1073,7 +1141,7 @@ function Show-MultiCandidates {
             $pv = [Windows.Controls.Border]::new(); $pv.Width = 40; $pv.Height = 40; $pv.CornerRadius = [Windows.CornerRadius]::new(6); $pv.Background = B '#15121A'
             $x = [Windows.Controls.TextBlock]::new(); $x.Style = $win.Resources['Icon']; $x.Text = [string][char]0xE711; $x.Margin = [Windows.Thickness]::new(0)
             $x.HorizontalAlignment = 'Center'; $x.Foreground = B '#7E7590'; $pv.Child = $x
-        } else { $h = $c.Tag.Have[0]; $pv = New-Preview $h.K $h.F[0] 40 }
+        } else { $h = $c.Tag.Have[0]; $pv = New-Preview $h.K (Get-Thumb $h.F) 40 }
         $pv.Margin = [Windows.Thickness]::new(0, 0, 10, 0)
         [Windows.Controls.DockPanel]::SetDock($pv, 'Left'); [void]$row.Children.Add($pv)
         $use = [Windows.Controls.Button]::new(); $use.Content = 'Use'; $use.Padding = [Windows.Thickness]::new(14, 6, 14, 6); $use.Tag = $c.Tag
@@ -1120,7 +1188,10 @@ function Show-List { switch ($script:view) { 'missing' { Show-Missing } 'search'
 function Show-Search {
     $q = $ElemSearch.Text.Trim(); $ql = $q.ToLowerInvariant()
     $ElemList.Children.Clear()
-    $keys = @(foreach ($g in $CATALOG.Keys) { foreach ($k in $CATALOG[$g]) { if ("$k".ToLowerInvariant().Contains($ql) -or "$g".ToLowerInvariant().Contains($ql)) { $k } } })
+    $keys = @(foreach ($g in $CATALOG.Keys) { foreach ($k in $CATALOG[$g]) { if ("$k".ToLowerInvariant().Contains($ql) -or ($k -eq 'followpoint' -and 'follow point guide line between circles'.Contains($ql)) -or "$g".ToLowerInvariant().Contains($ql)) { $k } } })
+    $tip = $ql -and 'instafade insta fade approach circle colour color'.Contains($ql)
+    if ($tip) { Add-CircleShortcut }
+    if (-not $keys.Count -and $tip) { return }
     if (-not $keys.Count) { [void]$ElemList.Children.Add((New-Text "No element matches '$q'. Try part of a name, like cursor, hit or clap." 12 '#A79FB3')); return }
     [void]$ElemList.Children.Add((New-TileGrid @($keys | Select-Object -Unique)))
 }
@@ -1234,7 +1305,7 @@ function Show-IniForm {
                 param($s)
                 $fd = $s.Tag
                 if ($fd.Swatch) {
-                    $p = $s.Text -split '\s*,\s*'
+                    $p = ($s.Text -replace '//.*').Trim() -split '\s*,\s*'
                     if ($p.Count -ge 3 -and ($p[0..2] -match '^\d{1,3}$').Count -eq 3) { Set-Swatch $fd.Swatch ('#{0:X2}{1:X2}{2:X2}' -f [int]$p[0], [int]$p[1], [int]$p[2]) }
                 }
                 if (-not $script:loadingIni) { Set-Ini $fd.S $fd.K $s.Text.Trim(); if ($fd.K -eq 'Combo1') { Update-Preview } }
@@ -1259,6 +1330,7 @@ function Set-Base($dir) {
         }
         $script:starterParts = $null
     }
+    Undo-OwnApproach; $HcOwnAp.IsChecked = $false   # it was made for the old base's colours
     $script:baseDir = $dir
     Read-Ini $dir
     Update-IniForm
@@ -1291,15 +1363,11 @@ function Invoke-CursorGen {
     Set-Ini 'General' 'CursorCentre' '1'; Update-IniForm; Update-All
 }
 
-function Get-Combo1 {
-    $p = (Get-Ini 'Combo1') -split '\s*,\s*'
-    try { [Windows.Media.Color]::FromRgb([byte]$p[0], [byte]$p[1], [byte]$p[2]) }
-    catch { [Windows.Media.Color]::FromRgb(255, 102, 170) }   # missing or malformed in skin.ini
-}
+function Get-Combo1 { Get-IniColor 'Combo1' ([Windows.Media.Color]::FromRgb(255, 102, 170)) }   # pink if missing or malformed in skin.ini
 
 # the hit circle as it looks in game: Combo1 colour plus the ring (256px = @2x size)
 function New-ColoredCircle {
-    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $combo = Get-Combo1; $c = [Windows.Point]::new(128, 128)
+    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $combo = if ($script:ownAp) { $script:ownAp.Circle } else { Get-Combo1 }; $c = [Windows.Point]::new(128, 128)
     $dark = [Windows.Media.Color]::FromRgb([byte]($combo.R * 0.8), [byte]($combo.G * 0.8), [byte]($combo.B * 0.8))
     New-Canvas 256 256 {
         param($dc)
@@ -1330,7 +1398,56 @@ function Set-HitNumbers {
     Set-Ini 'Fonts' 'HitCircleOverlap' $(if ($insta) { '160' } else { '' })   # instafade: digits stack exactly, the last one covers the rest
 }
 
+# osu! multiplies the circle AND the approach circle by the combo colour. To give the approach circle its own colour,
+# the combo colours become white (= no change) and both colours are painted into the images instead.
+# Returns $false when the skin has no hit circle to paint. Undo-OwnApproach puts everything back.
+function Set-OwnApproach {
+    Undo-OwnApproach
+    if (-not @(Get-Current 'hitcircle').Count) { return $false }   # osu!'s default circle would turn white
+    $circle = Get-Combo1; $ap = Get-Col $HcApproach
+    $state = @{ Circle = $circle; Ini = @{}; Over = @{} }
+    foreach ($k in 'hitcircle', 'sliderstartcircle', 'sliderendcircle', 'lighting', 'approachcircle') {
+        $f = @(Get-Current $k)[0]
+        if ($f) { $bmp = Read-Bitmap $f; if ($bmp.PixelWidth -le 2) { continue } }   # hidden (None, instafade)
+        elseif ($k -ne 'approachcircle') { continue }
+        else { $bmp = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new([Windows.Media.Brushes]::White, 7), [Windows.Point]::new(128, 128), 124, 124) } }
+        $out = if ($k -eq 'approachcircle') { Get-Tinted $bmp $ap -Paint } else { Get-Tinted $bmp $circle -Multiply }
+        $files = if (-not $f -or $f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
+        $was = $script:over[$k]
+        Set-Override $k $files 'own colour (not the combo colour)' -Quiet
+        $state.Over[$k] = @{ Was = $was; Now = $script:over[$k] }
+    }
+    $new = [ordered]@{ Combo1 = '255,255,255'; Combo2 = '255,255,255' }
+    foreach ($i in 3..8) { if (Get-Ini "Combo$i") { $new["Combo$i"] = '255,255,255' } }
+    if (-not (Get-Ini 'SliderTrackOverride')) { $new['SliderTrackOverride'] = "$($circle.R),$($circle.G),$($circle.B)" }   # or sliders would turn white too
+    foreach ($k in $new.Keys) { $state.Ini[$k] = @{ Was = (Get-Ini $k); Now = $new[$k] }; Set-Ini 'Colours' $k $new[$k] }
+    $script:ownAp = $state
+    Update-IniForm
+    $true
+}
+
+# anything you changed after Set-OwnApproach stays as you left it
+function Undo-OwnApproach {
+    $state = $script:ownAp
+    if (-not $state) { return }
+    $script:ownAp = $null
+    foreach ($k in $state.Over.Keys) {
+        if (-not [object]::ReferenceEquals($script:over[$k], $state.Over[$k].Now)) { continue }
+        if ($state.Over[$k].Was) { $script:over[$k] = $state.Over[$k].Was } else { [void]$script:over.Remove($k) }
+    }
+    foreach ($k in $state.Ini.Keys) { if ((Get-Ini $k) -eq $state.Ini[$k].Now) { Set-Ini 'Colours' $k $state.Ini[$k].Was } }
+    Update-IniForm
+}
+
+# the Designer checkbox (and a new Approach colour while it is ticked)
+function Switch-OwnApproach {
+    if (-not $HcOwnAp.IsChecked) { Undo-OwnApproach; Update-All; $Status.Text = 'The approach circle follows your combo colours again.'; return }
+    if (Set-OwnApproach) { Update-All; $Status.Text = 'The approach circle has its own colour now. Circles use your Combo1 colour. Untick to go back.' }
+    else { $HcOwnAp.IsChecked = $false; Update-All; $Status.Text = 'This skin has no hit circle to colour yet. Click Generate & use first, or pick one in Elements > Circles.' }
+}
+
 function Invoke-CircleGen {
+    Undo-OwnApproach   # back to the real combo colours first; applied again at the end
     $w = $HcWidth.Value; $ring = Get-Col $HcRing; $ap = Get-Col $HcApproach; $c = [Windows.Point]::new(128, 128)
     $approach = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ap), 7), $c, 124, 124) }
     $HcPrev.Source = New-ColoredCircle
@@ -1348,6 +1465,7 @@ function Invoke-CircleGen {
         if ($script:over['default-1'].Label -eq 'instafade') { Set-HitNumbers; Update-IniForm }   # back to plain digits
     }
     Set-Override 'approachcircle' (Save-Pair $approach 'approachcircle') 'generated in Designer' -Quiet
+    if ($HcOwnAp.IsChecked) { [void](Set-OwnApproach) }
     Update-All
 }
 
@@ -1372,32 +1490,28 @@ function Invoke-NumberGen {
     Update-All
 }
 
-function Get-Tinted($bmp, $color, [double]$strength = 1) {
+function Get-Tinted($bmp, $color, [double]$strength = 1, [switch]$Multiply, [switch]$Paint) {
     $src = [Windows.Media.Imaging.FormatConvertedBitmap]::new($bmp, [Windows.Media.PixelFormats]::Bgra32, $null, 0)
     $stride = $src.PixelWidth * 4
     $px = [byte[]]::new($stride * $src.PixelHeight); $src.CopyPixels($px, $stride, 0)
-    [Px]::Tint($px, $color.R, $color.G, $color.B, $strength)
+    if ($Multiply) { [Px]::Mul($px, $color.R, $color.G, $color.B) }
+    elseif ($Paint) { [Px]::Paint($px, $color.R, $color.G, $color.B) }
+    else { [Px]::Tint($px, $color.R, $color.G, $color.B, $strength) }
     [Windows.Media.Imaging.BitmapSource]::Create($src.PixelWidth, $src.PixelHeight, 96, 96, [Windows.Media.PixelFormats]::Bgra32, $null, $px, $stride)
 }
 
 # current image for a key, with the factor that converts its pixels to standard-size pixels (@2x = 0.5); falls back to frame 0 of an animation
 function Get-SkinImage($key) {
-    # like osu!, animation frames (key-0, key-1, ...) win over the plain image, unless you picked or imported this part here;
-    # many skins ship a 1x1 hit100.png next to the real hit100-0.png
-    if (-not $script:over.ContainsKey($key) -and @(Get-Current "$key-0").Count) {
-        for ($n = 0; $n -lt 60; $n++) {
-            $f = @(Get-Current "$key-$n") | Select-Object -First 1
-            if (-not $f) { return $null }   # every frame is blank: hidden
-            $b = Read-Bitmap $f
-            if ($b.PixelWidth -gt 2) { return @{ Bmp = $b; Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) } }   # first visible frame
-        }
-        return $null
+    # like osu!, animation frames (key-0, key-1, ...) win over the plain image: many skins ship a 1x1 hit100.png next to the real hit100-0.png
+    $files = @(Get-Current $key)
+    $frames = @(Get-Frames $files $key); if ($frames.Count) { $files = $frames }
+    if ($key -eq 'followpoint') { $files = @(Get-Thumb $files) }   # its first frames are the line fading in
+    foreach ($f in $files) {
+        if (-not $f) { continue }
+        $b = Read-Bitmap $f
+        if ($b.PixelWidth -gt 2) { return @{ Bmp = $b; Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) } }
     }
-    $f = @(Get-Current $key) | Select-Object -First 1
-    if (-not $f) { return $null }
-    $b = Read-Bitmap $f
-    if ($b.PixelWidth -le 2) { return $null }   # None (blank) parts show nothing
-    @{ Bmp = $b; Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) }
+    $null   # missing, or None (blank)
 }
 
 # places an image centred on x, y at k times its standard size
@@ -1409,11 +1523,6 @@ function Add-PreviewImage($img, $x, $y, $k) {
 }
 
 # an R,G,B colour from skin.ini, or the default when it's missing or malformed
-function Get-IniColor($key, $default) {
-    $p = @((Get-Ini $key) -split '\s*,\s*')
-    if ($p.Count -lt 3) { return $default }
-    try { [Windows.Media.Color]::FromRgb([byte]$p[0], [byte]$p[1], [byte]$p[2]) } catch { $default }
-}
 
 function Add-PvText($text, $x, $y, $size = 10, $color = '#7E7590') {
     $t = New-Text $text $size $color; [Windows.Controls.Canvas]::SetLeft($t, $x); [Windows.Controls.Canvas]::SetTop($t, $y); [void]$Preview.Children.Add($t); $t
@@ -1430,7 +1539,7 @@ function Add-PvFit($key, $x, $y, $w, $h, $max = 1) {
 function Show-PvCircle($x, $y, $k, $num = 1, [switch]$Approach) {
     $combo = Get-Combo1
     $hc = Get-SkinImage 'hitcircle'
-    if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo; [void](Add-PreviewImage $hc $x $y $k) }
+    if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo -Multiply; [void](Add-PreviewImage $hc $x $y $k) }
     elseif (-not (Get-SkinImage 'default-1')) {   # no circle at all (not instafade): sketch osu!'s default
         $d = 122 * $k; $el = [Windows.Shapes.Ellipse]::new(); $el.Width = $d; $el.Height = $d; $el.Fill = New-Brush $combo
         $el.Stroke = [Windows.Media.Brushes]::White; $el.StrokeThickness = 8 * $k
@@ -1441,12 +1550,39 @@ function Show-PvCircle($x, $y, $k, $num = 1, [switch]$Approach) {
     if (-not $Approach) { return }
     $ap = Get-SkinImage 'approachcircle'
     if ($ap) {
-        $ap.Bmp = Get-Tinted $ap.Bmp $combo
+        $ap.Bmp = Get-Tinted $ap.Bmp $combo -Multiply
         $e = Add-PreviewImage $ap $x $y $k
         $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5)
         $script:apScale = [Windows.Media.ScaleTransform]::new(1.35, 1.35); $e.RenderTransform = $script:apScale   # resting size while paused
         if ($win.IsActive) { Start-PreviewAnim }
     }
+}
+
+# where osu! puts the follow points between two circles: every 32 osu! pixels, starting 48 from each centre
+# ($k = circle scale in the preview; 0.57 = circle scale in osu! at CS 4)
+function Get-FollowSteps($dist, $k) { $u = $k / 0.57; for ($d = 48 * $u; $d -lt $dist - 48 * $u; $d += 32 * $u) { $d } }
+
+# one follow point, turned towards the next circle; no file = a small dot standing in for osu!'s default
+function Add-FollowPoint($img, $x, $y, $deg, $k) {
+    if ($img) { $e = Add-PreviewImage $img $x $y $k }
+    else {
+        $e = [Windows.Shapes.Ellipse]::new(); $e.Width = 12 * $k; $e.Height = 12 * $k; $e.Fill = [Windows.Media.Brushes]::White
+        [Windows.Controls.Canvas]::SetLeft($e, $x - 6 * $k); [Windows.Controls.Canvas]::SetTop($e, $y - 6 * $k); [void]$Preview.Children.Add($e)
+    }
+    $e.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5); $e.RenderTransform = [Windows.Media.RotateTransform]::new($deg); $e
+}
+
+# two circles with the guide line (followpoint) between them
+function Show-PvCircles {
+    $k = 0.6; $x1 = 62; $y1 = 105; $x2 = 240; $y2 = 60
+    $img = Get-SkinImage 'followpoint'
+    if ($img -or -not @(Get-Current 'followpoint').Count) {   # a blank file = the skin hides it
+        $dx = $x2 - $x1; $dy = $y2 - $y1; $dist = [math]::Sqrt($dx * $dx + $dy * $dy); $deg = [math]::Atan2($dy, $dx) * 180 / [math]::PI
+        foreach ($d in Get-FollowSteps $dist $k) { [void](Add-FollowPoint $img ($x1 + $dx * $d / $dist) ($y1 + $dy * $d / $dist) $deg $k) }
+    }
+    Show-PvCircle $x2 $y2 $k 2
+    Show-PvCircle $x1 $y1 $k 1 -Approach
+    Show-PvCursor 205 145 $k
 }
 
 # cursor with its trail behind it (dx, dy = where the trail comes from)
@@ -1473,7 +1609,7 @@ function Show-PvSlider {
     $i = Get-SkinImage 'reversearrow'; if ($i) { [void](Add-PreviewImage $i $x2 $y $k) }
     $sc = Get-SkinImage 'sliderstartcircle'
     if ($sc) {
-        $sc.Bmp = Get-Tinted $sc.Bmp $combo; [void](Add-PreviewImage $sc $x1 $y $k)
+        $sc.Bmp = Get-Tinted $sc.Bmp $combo -Multiply; [void](Add-PreviewImage $sc $x1 $y $k)
         $i = Get-SkinImage 'sliderstartcircleoverlay'; if ($i) { [void](Add-PreviewImage $i $x1 $y $k) }
         $i = Get-SkinImage 'default-1'; if ($i) { [void](Add-PreviewImage $i $x1 $y ($k * 0.8)) }
     } else { Show-PvCircle $x1 $y $k }   # osu! uses the hit circle for the head when there is no sliderstartcircle
@@ -1573,7 +1709,7 @@ function Set-GSlide($on) {
     if ($pool -and $pool.Count) { if ($on) { $pool[0].Play() } else { $pool[0].Pause() } }
 }
 
-function Get-GTinted($img, $color) { if ($img) { @{ Bmp = (Get-Tinted $img.Bmp $color); Scale = $img.Scale } } }
+function Get-GTinted($img, $color) { if ($img) { @{ Bmp = (Get-Tinted $img.Bmp $color -Multiply); Scale = $img.Scale } } }
 
 # an image element centred by Move-GEl, scaled from its centre
 function New-GEl($img, $k, [int]$z) {
@@ -1603,7 +1739,7 @@ function Get-GAssets {
     $sig = "$($script:baseDir)|" + (($script:over.Keys | Sort-Object | ForEach-Object { "$_=$($script:over[$_].Files -join ',')" }) -join ';') + '|' + ($script:ini -join "`n")
     if ($script:gAssets -and $script:gAssets.Sig -eq $sig) { return $script:gAssets }
     $img = @{}; $hidden = @{}
-    foreach ($n in 'hitcircle', 'hitcircleoverlay', 'approachcircle', 'sliderstartcircle', 'sliderstartcircleoverlay', 'sliderfollowcircle', 'sliderscorepoint', 'sliderb0',
+    foreach ($n in 'followpoint', 'hitcircle', 'hitcircleoverlay', 'approachcircle', 'sliderstartcircle', 'sliderstartcircleoverlay', 'sliderfollowcircle', 'sliderscorepoint', 'sliderb0',
         'cursor', 'cursortrail', 'cursormiddle', 'hit300', 'hit100', 'hit50', 'hit0', 'default-1', 'default-2', 'default-3', 'default-4',
         'score-x', 'score-percent', 'score-dot', 'score-0', 'score-1', 'score-2', 'score-3', 'score-4', 'score-5', 'score-6', 'score-7', 'score-8', 'score-9') {
         $img[$n] = Get-SkinImage $n
@@ -1685,7 +1821,17 @@ function New-GObject([double]$t) {
     $tc = $g.Tint[$g.Ci]; $z = 800 - ($g.Seq % 150) * 4   # earlier objects on top, like osu!
     $o = @{ T = $t; X = $x; Y = $y; X2 = $x; Y2 = $y; R = $r; State = 'wait'; Type = 'circle'
         Els = [Collections.Generic.List[object]]::new(); All = [Collections.Generic.List[object]]::new(); Head = [Collections.Generic.List[object]]::new()
-        Body = [Collections.Generic.List[object]]::new() }
+        Body = [Collections.Generic.List[object]]::new(); Fp = [Collections.Generic.List[object]]::new() }
+
+    # guide line from the previous object, within a combo only; each point fades in and out on its way, with osu!'s timing
+    if ($g.Num -gt 1 -and -not $g.Hidden['followpoint']) {
+        $dx = $x - $px; $dy = $y - $py; $dist = [math]::Sqrt($dx * $dx + $dy * $dy); $deg = [math]::Atan2($dy, $dx) * 180 / [math]::PI
+        foreach ($d in Get-FollowSteps $dist $k) {
+            $f = $d / $dist; $e = Add-FollowPoint $g.Img['followpoint'] ($px + $dx * $f) ($py + $dy * $f) $deg $k
+            $e.Opacity = 0; [Windows.Controls.Panel]::SetZIndex($e, 100); $o.All.Add($e)
+            $at = $g.PrevEnd + $f * ($t - $g.PrevEnd); $o.Fp.Add(@{ E = $e; In = $at - 800 * [math]::Min(1.0, $G_PREEMPT / 450); Out = $at })
+        }
+    }
 
     if ($g.Slider) {
         $len = 115
@@ -1725,7 +1871,7 @@ function New-GObject([double]$t) {
     if ($tc.Ap) { $o.Ap = New-GEl $tc.Ap $k 900; Move-GEl $o.Ap $x $y; $o.Ap.Opacity = 0; $o.All.Add($o.Ap) }
 
     $g.Objs.Add($o)
-    $g.PrevX = $o.X2; $g.PrevY = $o.Y2
+    $g.PrevX = $o.X2; $g.PrevY = $o.Y2; $g.PrevEnd = $t + $(if ($g.Slider) { $o.D } else { 0 })
     $g.NextT = $t + $(if ($g.Slider) { $o.D + $G_GAP * 0.85 } else { $G_GAP })
 }
 
@@ -1785,6 +1931,7 @@ function Release-Game($src) { if ($script:g) { [void]$script:g.Held.Remove($src)
 function Update-GObject($o, $now) {
     $g = $script:g
     $dt = $now - $o.T
+    foreach ($p in $o.Fp) { $p.E.Opacity = [math]::Max(0.0, [math]::Min(1.0, [math]::Min(($now - $p.In) / 400, 1 - ($now - $p.Out) / 400))) }
     if ($o.State -eq 'wait') {
         $fade = [math]::Min(1.0, [math]::Max(0.0, ($now - ($o.T - $G_PREEMPT)) / $G_FADEIN))
         foreach ($e in $o.Els) { $e.Opacity = $fade }
@@ -1922,7 +2069,7 @@ function Update-Preview {
         }
         default {
             if ($sk -match '^slider|^reversearrow') { Show-PvSlider }
-            else { Show-PvCircle 100 95 0.75 -Approach; Show-PvCursor 230 132 0.75 }
+            else { Show-PvCircles }
         }
     }
 }
@@ -1946,11 +2093,14 @@ function Invoke-Tint {
     if (-not $keys.Count) { $Status.Text = 'Select an image element in the Elements tab first.'; return }
     $n = 0
     foreach ($k in $keys) {
-        $f = @(Get-Current $k)[0]
+        $all = @(Get-Current $k); $f = Get-Thumb $all
         if (-not $f) { continue }
         $out = Get-Tinted (Read-Bitmap $f) (Get-Col $TintColor) $TintStrength.Value
         $TintPrev.Source = $out
-        $files = if ($f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
+        $files = if (@(Get-Frames $all $k).Count) {   # animation: recolor every frame
+            $dir = New-WorkDir
+            foreach ($x in $all) { $p = Join-Path $dir ([IO.Path]::GetFileName($x)); Save-Png (Get-Tinted (Read-Bitmap $x) (Get-Col $TintColor) $TintStrength.Value) $p; $p }
+        } elseif ($f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
         Set-Override $k $files 'recolored in Designer' -Quiet; $n++
     }
     if (-not $n) { $Status.Text = "$($keys -join ', ') isn't in this skin, so there is nothing to recolor. Pick or import it first."; return }
@@ -2155,7 +2305,7 @@ try {
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -2229,6 +2379,11 @@ try {
     }
     $CurGo.Add_Click({ Invoke-CursorGen })
     $HcGo.Add_Click({ Invoke-CircleGen })
+    $HcOwnAp.Add_Click({
+            if ($HcOwnAp.IsChecked -and $HcApproach.Tag -eq '#FFFFFF') { [void](Select-Color $HcApproach) }   # still the default: ask for a colour
+            Switch-OwnApproach
+        })
+    $HcApproach.Add_MouseLeftButtonUp({ if ($HcOwnAp.IsChecked) { Switch-OwnApproach } })   # runs after the colour picker above
     $NumGo.Add_Click({ Invoke-NumberGen })
     $TintGo.Add_Click({ Invoke-Tint })
 

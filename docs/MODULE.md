@@ -142,6 +142,8 @@ Keep it white, so osu! colours it to match each combo.
 
 **In skin studio:** Elements → Circles → `approachcircle` → **Import**, or Designer → Hit circles (the **Approach** colour).
 
+**A different colour from the hit circle:** osu! multiplies both images by the combo colour, so you can't set this in `skin.ini`. The workaround: make every `ComboN` `255,255,255` (white changes nothing) and paint the colours into `hitcircle` and `approachcircle` yourself. Set `SliderTrackOverride` too, or slider bodies turn white. Skin studio does all of it: Designer -> Hit circles -> **Approach circle in its own colour**.
+
 ---
 
 ## 6. Hit circle numbers
@@ -171,7 +173,7 @@ Related skin.ini settings: `HitCircleOverlap` (gap between digits; default -2) a
 | `sliderfollowcircle` | 256 x 256 (512 x 512) | ring around the ball while you hold it |
 | `reversearrow` | 128 x 128 (256 x 256) | **must point right**; osu! rotates it |
 | `sliderscorepoint` | 16 x 16 (32 x 32) | the slider ticks |
-| `followpoint` | no official size | dots/arrows between notes; **point right** |
+| `followpoint` | no official size, often 128 x 30 (256 x 60) | the guide line (or dots/arrows) from one circle to the next; **point right**, osu! rotates it. Usually animated: `followpoint-0.png`, `followpoint-1.png`, ... |
 
 **Slider body colour** is not an image: set it in skin.ini.
 

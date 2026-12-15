@@ -25,7 +25,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - Includes the HP bar parts and the key overlay on the right side of the screen (`inputoverlay-key`, `inputoverlay-background`; its text colour is in skin.ini).
 - **Missing parts** lists elements the skin lacks and images without an `@2x` version. Click one to fix it.
 - **Live preview** that follows what you're editing:
-  - Circles: hit circle in your combo colour, number, animated approach circle, and cursor. Select a slider part to see the slider instead (body in your slider colours, head, ball, follow circle, tick, reverse arrow) with the cursor on the ball.
+  - Circles: two hit circles in your combo colour with their numbers, an animated approach circle, the guide line between them (osu! calls it `followpoint`), and cursor. Select a slider part to see the slider instead (body in your slider colours, head, ball, follow circle, tick, reverse arrow) with the cursor on the ball.
   - Cursor: the cursor and trail on their own, bigger.
   - Interface: HP bar and key overlay as laid out in game, or the selected interface image.
   - Judgements: 300 / 100 / 50 / miss. Numbers: numbered circles plus score, combo and accuracy.
@@ -45,6 +45,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - **Cursor**: fill and border colour, size, glow, and a trail that is matching, none, or kept as it is.
 - **Hit circles**: a white circle (osu! tints it with your combo colours), a coloured ring, and an approach circle.
 - **Instafade**: circles disappear the instant you hit them, with no fade or grow. The circle is drawn into the number images, so every circle uses Combo1 and combos above 9 show only their last digit.
+ - **Approach circle in its own colour**: osu! always tints the circle and the approach circle with the same combo colour. Tick this in Hit circles and the approach circle gets exactly the Approach colour, with any skin's circles (untick to undo). It makes the combo colours white and paints the colours into the images, so every circle uses Combo1, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!.
 - **Hide in game**: hide the HP bar in one click.
 - **Numbers**: hit circle and score numbers drawn in any font on your PC, with fill and outline colours.
 - **Recolor**: tint any image element (judgements, spinner, scorebar...).
