@@ -8,6 +8,8 @@ It's a separate window that only reads and writes files in your Skins folder. It
 
 **New to skinning?** Read the **[Module](docs/MODULE.md)**: sizes and step-by-step instructions for making every skin part from scratch (also opens from the **Module** button in the app).
 
+Also check out [osu! beatmap browser](https://github.com/FirdausYudha/Osu-Beatmap-Browser): search and download beatmaps straight into osu!.
+
 ## Features
 
 **Mix & match**
@@ -15,6 +17,7 @@ It's a separate window that only reads and writes files in your Skins folder. It
 - About 180 elements in 9 groups. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
 - **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
 - The skin list on the left can be resized (drag the gap next to it) or hidden with the menu button or **Ctrl+B**, to give the elements more room.
+- **Delete a skin** with the bin button next to its name in the list. It asks first and moves the folder to the Recycle Bin. Parts you already took from it stay in your new skin.
 - **Select several elements:** Ctrl+click adds or removes one, Shift+click adds a range. None, Use, Import, Reset and the Designer recolor then change all of them at once (Use takes each one the skin has). Works across groups and in search results.
 - The preview and selected-element panel on the right can be resized too: drag the gap to its left.
 - The selected-element panel has its own search: type part of a skin's name to list only those skins. It stays while you click other elements, so you can quickly take several parts from one skin.
@@ -44,8 +47,8 @@ It's a separate window that only reads and writes files in your Skins folder. It
 **Designer**
 - **Cursor**: fill and border colour, size, glow, and a trail that is matching, none, or kept as it is.
 - **Hit circles**: a white circle (osu! tints it with your combo colours), a coloured ring, and an approach circle.
-- **Instafade**: circles disappear the instant you hit them, with no fade or grow. The circle is drawn into the number images, so every circle uses Combo1 and combos above 9 show only their last digit.
- - **Approach circle in its own colour**: osu! always tints the circle and the approach circle with the same combo colour. Tick this in Hit circles and the approach circle gets exactly the Approach colour, with any skin's circles (untick to undo). It makes the combo colours white and paints the colours into the images, so every circle uses Combo1, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!.
+- **Instafade**: circles and slider heads disappear the instant you hit them, with no fade or grow. Tick it in Elements > Circles (or Designer) and it is made from the selected skin's own circle, overlay and numbers; untick to undo. The circle moves into the number images, so every circle uses Combo1 and combos above 9 show only their last digit.
+- **Approach circle in its own colour**: osu! always tints the circle and the approach circle with the same combo colour. Tick this in Hit circles and the approach circle gets exactly the Approach colour, with any skin's circles (untick to undo). It makes the combo colours white and paints the colours into the images, so every circle uses Combo1, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!.
 - **Hide in game**: hide the HP bar in one click.
 - **Numbers**: hit circle and score numbers drawn in any font on your PC, with fill and outline colours.
 - **Recolor**: tint any image element (judgements, spinner, scorebar...).

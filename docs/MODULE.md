@@ -117,7 +117,7 @@ All free:
 
 **In skin studio:** Elements → Circles → `hitcircle` → **Import**. Same for `hitcircleoverlay`. Or skip the editor: **Designer → Hit circles** → pick ring colour and width → **Generate & use**.
 
-**Instafade** (circle vanishes the instant you hit it, with no fade or grow): tick **Instafade** in Designer → Hit circles. Skin studio draws the circle into the number images (which osu! removes instantly on hit) and leaves `hitcircle` and `hitcircleoverlay` empty.
+**Instafade** (circle vanishes the instant you hit it, with no fade or grow): tick **Instafade** in Elements → Circles. It works on any skin's own circles and slider heads. Skin studio draws the circle into the number images (which osu! removes instantly on hit) and leaves `hitcircle` and `hitcircleoverlay` empty. By hand: osu! draws the numbers at 80% size, so a 256 px circle must be 320 px in `default-0@2x.png` ... `default-9@2x.png`, with `HitCircleOverlap` set to half the image width (160).
 
 - Every circle uses the Combo1 colour, because osu! doesn't tint numbers.
 - Combos above 9 show only their last digit.

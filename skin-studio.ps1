@@ -2,7 +2,7 @@
 # generate cursors / hit circles / numbers, edit skin.ini, then save as a new skin, overwrite one, or export .osk.
 param([switch]$SelfTest)   # -SelfTest runs the logic checks without opening the window
 
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.IO.Compression.FileSystem
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.IO.Compression.FileSystem, Microsoft.VisualBasic
 Add-Type @'
 public static class Px {
     // recolor BGRA pixels toward a tint, keeping brightness and alpha
@@ -109,7 +109,7 @@ $TEMPLATE_INI = '[General]', 'Name: My Skin', 'Author: ', 'Version: 2.7', 'Curso
 
 $script:over = @{}          # element key -> @{ Files = full paths; Label = where it came from }
 $script:ini = [Collections.Generic.List[string]]::new()
-$script:baseDir = $null; $script:selKey = $null; $script:selKeys = [Collections.Generic.List[string]]::new(); $script:ownAp = $null; $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
+$script:baseDir = $null; $script:selKey = $null; $script:selKeys = [Collections.Generic.List[string]]::new(); $script:ownAp = $null; $script:insta = $null; $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
 $script:work = Join-Path $env:TEMP "osu-skin-studio\$PID"
 $settingsFile = Join-Path $PSScriptRoot 'settings.txt'
 
@@ -393,6 +393,16 @@ $xaml = @'
   <Style x:Key="Ghost" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Background" Value="#342C3E"/><Setter Property="Foreground" Value="#E6E0EC"/>
   </Style>
+  <!-- bin button in the skin list: shows on the skin under the mouse and on the selected one -->
+  <Style x:Key="SkinBin" TargetType="Button" BasedOn="{StaticResource Ghost}">
+   <Setter Property="Background" Value="Transparent"/><Setter Property="Foreground" Value="#FF8A9B"/><Setter Property="Padding" Value="6,2"/>
+   <Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontWeight" Value="Normal"/><Setter Property="FontSize" Value="13"/><Setter Property="Opacity" Value="0"/>
+   <Style.Triggers>
+    <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=RadioButton}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
+    <DataTrigger Binding="{Binding IsChecked, RelativeSource={RelativeSource AncestorType=RadioButton}}" Value="True"><Setter Property="Opacity" Value="1"/></DataTrigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Opacity" Value="1"/></Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="Round" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
    <Setter Property="Background" Value="#342C3E"/><Setter Property="Padding" Value="0"/>
    <Setter Property="FontFamily" Value="{StaticResource IconFont}"/><Setter Property="FontSize" Value="14"/>
@@ -652,15 +662,14 @@ $xaml = @'
     </Grid>
     <TextBlock VerticalAlignment="Center" FontSize="19"><Run Text="osu!" FontWeight="Bold"/><Run Text=" skin studio" Foreground="#CFC8D8"/></TextBlock>
    </StackPanel>
+   <Button x:Name="BrowserBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="12,7" Margin="8,0,0,0" VerticalAlignment="Center"
+           ToolTip="Our other free app: search and download beatmaps straight into osu! (opens its GitHub page)">
+    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="13"/><TextBlock Text="Check out Beatmap Browser"/></StackPanel>
+   </Button>
    <Button x:Name="ModuleBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="12,7" Margin="18,0,0,0" VerticalAlignment="Center"
            ToolTip="Step-by-step guide: sizes and how to make every skin part from scratch (opens in your browser)">
     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE82D;" FontSize="13"/><TextBlock Text="Module"/></StackPanel>
    </Button>
-   <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="#7E7590" FontSize="12">
-    <Run Text="1" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Pick a base   "/>
-    <Run Text="2" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Swap or create parts   "/>
-    <Run Text="3" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Save"/>
-   </TextBlock>
    <StackPanel x:Name="TabPanel" Orientation="Horizontal" VerticalAlignment="Center">
     <RadioButton Style="{StaticResource Tab}" GroupName="tab" Tag="ElementsPanel" IsChecked="True" AutomationProperties.Name="Elements">
      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8A9;"/><TextBlock Text="Elements"/></StackPanel>
@@ -672,6 +681,11 @@ $xaml = @'
      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE713;"/><TextBlock Text="skin.ini"/></StackPanel>
     </RadioButton>
    </StackPanel>
+   <TextBlock HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="#7E7590" FontSize="12">
+    <Run Text="1" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Pick a base   "/>
+    <Run Text="2" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Swap or create parts   "/>
+    <Run Text="3" Foreground="#FF66AB" FontWeight="Bold"/><Run Text=" Save"/>
+   </TextBlock>
   </DockPanel>
 
   <Grid Grid.Row="1" Margin="0,12,0,0">
@@ -777,7 +791,7 @@ $xaml = @'
         <CheckBox x:Name="HcOwnAp" Content="Approach circle in its own colour" Margin="0,0,0,6"
                   ToolTip="Uses the Approach colour above exactly, with any skin's circles. osu! always tints both circles with the combo colour, so this makes the combo colours white and paints the colours into the images. Limits: every circle uses your Combo1 colour, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!."/>
         <CheckBox x:Name="HcInstafade" Content="Instafade: gone the moment you hit"
-                  ToolTip="The circle is drawn inside the number images, which osu! removes instantly on hit, so there is no fade or grow effect. Limits: every circle uses your Combo1 colour, and combos above 9 show only their last digit. Uses the font and colours from the Numbers card."/>
+                  ToolTip="Works on the selected skin's own circles and slider heads, no need to generate. The circle moves into the number images, which osu! removes instantly on hit, so there is no fade or grow effect. Untick to undo. Limits: every circle uses your Combo1 colour, and combos above 9 show only their last digit."/>
         <Button x:Name="HcGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
@@ -1034,16 +1048,20 @@ function New-TileGrid($keys, $note) {
     $wp
 }
 
-# instafade and the approach colour are made in Designer, not picked per element: point there from where people look for them
+# the circle switches, where people look for them: instafade right here, the approach colour in Designer
 function Add-CircleShortcut {
+    $row = [Windows.Controls.WrapPanel]::new(); $row.Margin = [Windows.Thickness]::new(2, 0, 0, 12)
+    $cb = [Windows.Controls.CheckBox]::new(); $cb.Content = $HcInstafade.Content; $cb.ToolTip = $HcInstafade.ToolTip; $cb.IsChecked = $HcInstafade.IsChecked
+    $cb.VerticalAlignment = 'Center'; $cb.Margin = [Windows.Thickness]::new(0, 0, 18, 0)
+    $cb.Add_Click({ param($s) $HcInstafade.IsChecked = $s.IsChecked; Switch-Instafade })
     $b = [Windows.Controls.Button]::new(); $b.Style = $win.Resources['Ghost']; $b.Padding = [Windows.Thickness]::new(14, 8, 14, 8)
-    $b.HorizontalAlignment = 'Left'; $b.Margin = [Windows.Thickness]::new(0, 0, 0, 12)
-    $b.Content = 'Instafade and approach circle colour: open Designer'
+    $b.Content = 'Approach circle colour: open Designer'
     $b.Add_Click({
             foreach ($rb in $TabPanel.Children) { if ($rb.Tag -eq 'DesignPanel') { $rb.IsChecked = $true } }
-            $DesignPanel.UpdateLayout(); $HcInstafade.BringIntoView()
+            $DesignPanel.UpdateLayout(); $HcOwnAp.BringIntoView()
         })
-    [void]$ElemList.Children.Add($b)
+    [void]$row.Children.Add($cb); [void]$row.Children.Add($b)
+    [void]$ElemList.Children.Add($row)
 }
 
 function Show-Category {
@@ -1226,7 +1244,11 @@ function Show-Missing {
     else { $Status.Text = "$total element(s) missing (osu! fills them from its default skin), $lowres image(s) without @2x. Click one to fix it." }
 }
 
-function Update-All { Update-Count; Show-List; if ($script:selKey) { Show-Candidates }; Update-Preview }
+function Update-All {
+    $why = if (Test-EffectsStale) { Update-CircleEffects }
+    Update-Count; Show-List; if ($script:selKey) { Show-Candidates }; Update-Preview
+    if ($why) { $Status.Text = $why }
+}
 
 # -Quiet skips the redraw, for generators that change many elements at once
 function Set-Override($key, $files, $label, [switch]$Quiet) {
@@ -1297,7 +1319,7 @@ function Show-IniForm {
         if ($f.Color) {
             $sw = [Windows.Controls.Border]::new(); $sw.Style = $win.Resources['Swatch']; $sw.Margin = [Windows.Thickness]::new(10, 0, 0, 0)
             $sw.Tag = '#000000'; $f.Swatch = $sw; $sw.DataContext = $box
-            $sw.Add_MouseLeftButtonUp({ param($s) if (Select-Color $s) { $c = Get-Col $s; $s.DataContext.Text = "$($c.R),$($c.G),$($c.B)" } })
+            $sw.Add_MouseLeftButtonUp({ param($s) if (Select-Color $s) { $c = Get-Col $s; $s.DataContext.Text = "$($c.R),$($c.G),$($c.B)"; if (Test-EffectsStale) { Update-All } } })
             [void]$row.Children.Add($sw)
         }
         if ($f.Hint) { $h = New-Text $f.Hint 11 '#7E7590'; $h.VerticalAlignment = 'Center'; $h.Margin = [Windows.Thickness]::new(12, 0, 0, 0); [void]$row.Children.Add($h) }
@@ -1310,6 +1332,7 @@ function Show-IniForm {
                 }
                 if (-not $script:loadingIni) { Set-Ini $fd.S $fd.K $s.Text.Trim(); if ($fd.K -eq 'Combo1') { Update-Preview } }
             })
+        if ($f.K -eq 'Combo1') { $box.Add_LostFocus({ if (Test-EffectsStale) { Update-All } }) }   # instafade holds this colour: redo it when you finish typing
         $script:iniBoxes[$f.K] = $box
         [void]$IniForm.Children.Add($row)
     }
@@ -1322,6 +1345,7 @@ function Update-IniForm {
 }
 
 function Set-Base($dir) {
+    Undo-CircleEffects; $HcOwnAp.IsChecked = $false; $HcInstafade.IsChecked = $false   # they were made from the old base
     # parts the starter template generated belong to it, not to you: drop them when another base is picked
     # (ones you changed since keep your change)
     if ($script:starterParts) {
@@ -1330,7 +1354,6 @@ function Set-Base($dir) {
         }
         $script:starterParts = $null
     }
-    Undo-OwnApproach; $HcOwnAp.IsChecked = $false   # it was made for the old base's colours
     $script:baseDir = $dir
     Read-Ini $dir
     Update-IniForm
@@ -1367,7 +1390,7 @@ function Get-Combo1 { Get-IniColor 'Combo1' ([Windows.Media.Color]::FromRgb(255,
 
 # the hit circle as it looks in game: Combo1 colour plus the ring (256px = @2x size)
 function New-ColoredCircle {
-    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $combo = if ($script:ownAp) { $script:ownAp.Circle } else { Get-Combo1 }; $c = [Windows.Point]::new(128, 128)
+    $w = $HcWidth.Value; $ring = Get-Col $HcRing; $combo = Get-Combo1; $c = [Windows.Point]::new(128, 128)
     $dark = [Windows.Media.Color]::FromRgb([byte]($combo.R * 0.8), [byte]($combo.G * 0.8), [byte]($combo.B * 0.8))
     New-Canvas 256 256 {
         param($dc)
@@ -1376,34 +1399,122 @@ function New-ColoredCircle {
     }
 }
 
-# default-0..9: plain digits, or for instafade the whole circle with the digit on it.
-# osu! draws these numbers at 0.8 scale and removes them the instant a circle is hit, hence the 320px canvas (320 * 0.8 = 256).
+# default-0..9 from the Numbers card
 function Set-HitNumbers {
     $font = $NumFont.Text.Trim(); if (-not $font) { $font = 'Segoe UI' }
     $fill = Get-Col $NumFill; $edge = Get-Col $NumOutline
-    $insta = [bool]$HcInstafade.IsChecked
-    if ($insta) { $circle = New-ColoredCircle }
-    foreach ($i in 0..9) {
-        $g = New-Glyph "$i" $font 64 $fill $edge
-        $img = if ($insta) {
-            New-Canvas 320 320 {
-                param($dc)
-                $dc.DrawImage($circle, [Windows.Rect]::new(32, 32, 256, 256))
-                $dc.DrawImage($g, [Windows.Rect]::new(160 - $g.PixelWidth / 2, 160 - $g.PixelHeight / 2, $g.PixelWidth, $g.PixelHeight))
-            }
-        } else { $g }
-        Set-Override "default-$i" (Save-Pair $img "default-$i") $(if ($insta) { 'instafade' } else { "generated ($font)" }) -Quiet
+    foreach ($i in 0..9) { Set-Override "default-$i" (Save-Pair (New-Glyph "$i" $font 64 $fill $edge) "default-$i") "generated ($font)" -Quiet }
+    Set-Ini 'Fonts' 'HitCirclePrefix' ''   # our files are default-N in the skin root
+    Set-Ini 'Fonts' 'HitCircleOverlap' ''
+}
+
+# ---- circle effects: switches that rework the skin's own circles and can be undone.
+# Each remembers what it replaced; anything you change afterwards stays as you left it.
+function Set-EffectPart($state, $key, $files, $label) {
+    $was = $script:over[$key]
+    Set-Override $key $files $label -Quiet
+    $state.Over[$key] = @{ Was = $was; Now = $script:over[$key] }
+}
+
+function Set-EffectIni($state, $section, $key, $value) {
+    $state.Ini[$key] = @{ S = $section; Was = (Get-Ini $key); Now = $value }
+    Set-Ini $section $key $value
+}
+
+function Undo-Effect($state) {
+    if (-not $state) { return }
+    foreach ($k in $state.Over.Keys) {
+        if (-not [object]::ReferenceEquals($script:over[$k], $state.Over[$k].Now)) { continue }
+        if ($state.Over[$k].Was) { $script:over[$k] = $state.Over[$k].Was } else { [void]$script:over.Remove($k) }
     }
-    Set-Ini 'Fonts' 'HitCirclePrefix' ''                                      # our files are default-N in the skin root
-    Set-Ini 'Fonts' 'HitCircleOverlap' $(if ($insta) { '160' } else { '' })   # instafade: digits stack exactly, the last one covers the rest
+    foreach ($k in $state.Ini.Keys) { $i = $state.Ini[$k]; if ((Get-Ini $k) -eq $i.Now) { Set-Ini $i.S $k $i.Was } }
+}
+
+function Undo-CircleEffects {
+    if (-not ($script:ownAp -or $script:insta)) { return }
+    Undo-Effect $script:ownAp; $script:ownAp = $null   # applied last, so undone first
+    Undo-Effect $script:insta; $script:insta = $null
+    Update-IniForm
+}
+
+# applies the ticked switches again from the skin's real parts; returns why one could not be applied (and unticks it)
+function Update-CircleEffects {
+    Undo-CircleEffects
+    $why = $null
+    if ($HcInstafade.IsChecked) { $why = Set-Instafade; if ($why) { $HcInstafade.IsChecked = $false } }
+    if ($HcOwnAp.IsChecked) { $w = Set-OwnApproach; if ($w) { $HcOwnAp.IsChecked = $false; $why = $w } }
+    Update-IniForm
+    $why
+}
+
+# you picked another circle, number or Combo1 colour while a switch is on: its images are out of date
+function Test-EffectsStale {
+    foreach ($s in $script:insta, $script:ownAp) {
+        if ($s) { foreach ($k in $s.Over.Keys) { if (-not [object]::ReferenceEquals($script:over[$k], $s.Over[$k].Now)) { return $true } } }
+    }
+    [bool]($script:insta -and -not $script:ownAp -and $script:insta.Circle -ne (Get-Combo1))
+}
+
+# the files osu! uses for a hit circle digit; skin.ini can point them to another name or folder (HitCirclePrefix: Fonts/hit/default)
+function Get-HitNumberFiles($i) {
+    if ($script:over.ContainsKey("default-$i")) { return @(Get-Current "default-$i") }
+    $prefix = ((Get-Ini 'HitCirclePrefix') -replace '//.*').Trim(); if (-not $prefix) { $prefix = 'default' }
+    @(Find-Element $script:baseDir "$prefix-$i")
+}
+
+# the numbers already hold the whole circle: big images that overlap (almost) completely
+function Test-InstafadeNumbers {
+    $f = @(Get-HitNumberFiles 1)[0]; if (-not $f) { return $false }
+    $w = (Read-Bitmap $f).PixelWidth * $(if ($f -like '*@2x.png') { 0.5 } else { 1 })
+    $overlap = 0; [void][int]::TryParse(((Get-Ini 'HitCircleOverlap') -replace '//.*').Trim(), [ref]$overlap)
+    $w -ge 100 -and $overlap -ge $w * 0.75
+}
+
+# Instafade from the skin's own art: circle (in the Combo1 colour), overlay and digit go into the number images,
+# which osu! removes the instant you hit, and the circle images become empty. Slider heads work the same way.
+# osu! draws the numbers at 0.8 scale, so the circle goes in at 1 / 0.8 = 1.25 to keep its size. Returns why it can't, or nothing.
+function Set-Instafade {
+    if (-not @(Get-Current 'hitcircle').Count) { return 'This skin has no hit circle of its own. Pick one in Elements > Circles, or click Generate & use in Designer, then tick Instafade.' }
+    if (Test-InstafadeNumbers) { return 'This skin already has instafade: its circles are inside the number images.' }
+    $hc = Get-SkinImage 'hitcircle'; $ov = Get-SkinImage 'hitcircleoverlay'
+    if (-not $hc -and -not $ov) { return 'The hit circle is hidden in this skin, so there is nothing to make instafade from.' }
+    $combo = Get-Combo1
+    if ($hc) { $hc.Bmp = Get-Tinted $hc.Bmp $combo -Multiply }
+    $numberOnTop = (Get-Ini 'HitCircleOverlayAboveNumber') -match '^0' -or (Get-Ini 'HitCircleOverlayAboveNumer') -match '^0'   # osu! accepts both spellings
+    $nums = foreach ($i in 0..9) {
+        $files = @(Get-HitNumberFiles $i)
+        if ($files.Count) { $b = Read-Bitmap $files[0]; @{ Bmp = $b; Scale = $(if ($files[0] -like '*@2x.png') { 0.5 } else { 1 }) } }
+        else { $font = $NumFont.Text.Trim(); if (-not $font) { $font = 'Segoe UI' }; @{ Bmp = (New-Glyph "$i" $font 64 (Get-Col $NumFill) (Get-Col $NumOutline)); Scale = 0.5 } }   # osu!'s default digits: stand-ins
+    }
+    # sizes in @2x pixels
+    $parts = @(foreach ($p in @($hc, $ov)) { if ($p) { @{ Bmp = $p.Bmp; W = $p.Bmp.PixelWidth * $p.Scale * 2.5; H = $p.Bmp.PixelHeight * $p.Scale * 2.5; Ov = [object]::ReferenceEquals($p, $ov) } } })
+    $size = 2; foreach ($p in $parts) { $size = [math]::Max($size, [math]::Max($p.W, $p.H)) }
+    foreach ($n in $nums) { $size = [math]::Max($size, 2 * $n.Scale * [math]::Max($n.Bmp.PixelWidth, $n.Bmp.PixelHeight)) }
+    $size = [int](2 * [math]::Ceiling($size / 2))
+    $state = @{ Circle = $combo; Ini = @{}; Over = @{} }
+    foreach ($i in 0..9) {
+        $n = $nums[$i]; $nw = $n.Bmp.PixelWidth * $n.Scale * 2; $nh = $n.Bmp.PixelHeight * $n.Scale * 2
+        $digit = @{ Bmp = $n.Bmp; W = $nw; H = $nh }
+        $layers = @($parts | Where-Object { -not $_.Ov }) + $(if ($numberOnTop) { @($parts | Where-Object { $_.Ov }) + $digit } else { @($digit) + @($parts | Where-Object { $_.Ov }) })
+        $img = New-Canvas $size $size { param($dc) foreach ($l in $layers) { $dc.DrawImage($l.Bmp, [Windows.Rect]::new(($size - $l.W) / 2, ($size - $l.H) / 2, $l.W, $l.H)) } }
+        Set-EffectPart $state "default-$i" (Save-Pair $img "default-$i") 'instafade'
+    }
+    foreach ($k in 'hitcircle', 'hitcircleoverlay', 'sliderstartcircle', 'sliderstartcircleoverlay') { Set-EffectPart $state $k (New-EmptyElement $k) 'instafade (inside the numbers)' }
+    Set-EffectIni $state 'Fonts' 'HitCirclePrefix' ''
+    Set-EffectIni $state 'Fonts' 'HitCircleOverlap' "$($size / 2)"   # digits stack exactly, the last one covers the rest
+    $script:insta = $state
+}
+
+function Switch-Instafade {
+    $why = Update-CircleEffects; Update-All
+    $Status.Text = if ($why) { $why } elseif ($HcInstafade.IsChecked) { "Instafade is on, made from this skin's own circle and numbers. Every circle uses Combo1. Untick to go back." } else { "Instafade is off. The skin's own circle and numbers are back." }
 }
 
 # osu! multiplies the circle AND the approach circle by the combo colour. To give the approach circle its own colour,
 # the combo colours become white (= no change) and both colours are painted into the images instead.
-# Returns $false when the skin has no hit circle to paint. Undo-OwnApproach puts everything back.
+# Returns why it can't, or nothing.
 function Set-OwnApproach {
-    Undo-OwnApproach
-    if (-not @(Get-Current 'hitcircle').Count) { return $false }   # osu!'s default circle would turn white
+    if (-not @(Get-Current 'hitcircle').Count) { return 'This skin has no hit circle to colour yet. Pick one in Elements > Circles, or click Generate & use first.' }   # osu!'s default circle would turn white
     $circle = Get-Combo1; $ap = Get-Col $HcApproach
     $state = @{ Circle = $circle; Ini = @{}; Over = @{} }
     foreach ($k in 'hitcircle', 'sliderstartcircle', 'sliderendcircle', 'lighting', 'approachcircle') {
@@ -1413,60 +1524,34 @@ function Set-OwnApproach {
         else { $bmp = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new([Windows.Media.Brushes]::White, 7), [Windows.Point]::new(128, 128), 124, 124) } }
         $out = if ($k -eq 'approachcircle') { Get-Tinted $bmp $ap -Paint } else { Get-Tinted $bmp $circle -Multiply }
         $files = if (-not $f -or $f -like '*@2x.png') { Save-Pair $out $k } else { $p = Join-Path (New-WorkDir) "$k.png"; Save-Png $out $p; @($p) }
-        $was = $script:over[$k]
-        Set-Override $k $files 'own colour (not the combo colour)' -Quiet
-        $state.Over[$k] = @{ Was = $was; Now = $script:over[$k] }
+        Set-EffectPart $state $k $files 'own colour (not the combo colour)'
     }
-    $new = [ordered]@{ Combo1 = '255,255,255'; Combo2 = '255,255,255' }
-    foreach ($i in 3..8) { if (Get-Ini "Combo$i") { $new["Combo$i"] = '255,255,255' } }
-    if (-not (Get-Ini 'SliderTrackOverride')) { $new['SliderTrackOverride'] = "$($circle.R),$($circle.G),$($circle.B)" }   # or sliders would turn white too
-    foreach ($k in $new.Keys) { $state.Ini[$k] = @{ Was = (Get-Ini $k); Now = $new[$k] }; Set-Ini 'Colours' $k $new[$k] }
+    foreach ($i in 1..8) { if ($i -le 2 -or (Get-Ini "Combo$i")) { Set-EffectIni $state 'Colours' "Combo$i" '255,255,255' } }
+    if (-not (Get-Ini 'SliderTrackOverride')) { Set-EffectIni $state 'Colours' 'SliderTrackOverride' "$($circle.R),$($circle.G),$($circle.B)" }   # or sliders would turn white too
     $script:ownAp = $state
-    Update-IniForm
-    $true
-}
-
-# anything you changed after Set-OwnApproach stays as you left it
-function Undo-OwnApproach {
-    $state = $script:ownAp
-    if (-not $state) { return }
-    $script:ownAp = $null
-    foreach ($k in $state.Over.Keys) {
-        if (-not [object]::ReferenceEquals($script:over[$k], $state.Over[$k].Now)) { continue }
-        if ($state.Over[$k].Was) { $script:over[$k] = $state.Over[$k].Was } else { [void]$script:over.Remove($k) }
-    }
-    foreach ($k in $state.Ini.Keys) { if ((Get-Ini $k) -eq $state.Ini[$k].Now) { Set-Ini 'Colours' $k $state.Ini[$k].Was } }
-    Update-IniForm
 }
 
 # the Designer checkbox (and a new Approach colour while it is ticked)
 function Switch-OwnApproach {
-    if (-not $HcOwnAp.IsChecked) { Undo-OwnApproach; Update-All; $Status.Text = 'The approach circle follows your combo colours again.'; return }
-    if (Set-OwnApproach) { Update-All; $Status.Text = 'The approach circle has its own colour now. Circles use your Combo1 colour. Untick to go back.' }
-    else { $HcOwnAp.IsChecked = $false; Update-All; $Status.Text = 'This skin has no hit circle to colour yet. Click Generate & use first, or pick one in Elements > Circles.' }
+    $why = Update-CircleEffects; Update-All
+    $Status.Text = if ($why) { $why } elseif ($HcOwnAp.IsChecked) { 'The approach circle has its own colour now. Circles use your Combo1 colour. Untick to go back.' } else { 'The approach circle follows your combo colours again.' }
 }
 
 function Invoke-CircleGen {
-    Undo-OwnApproach   # back to the real combo colours first; applied again at the end
+    Undo-CircleEffects   # applied again at the end, on the new circle
     $w = $HcWidth.Value; $ring = Get-Col $HcRing; $ap = Get-Col $HcApproach; $c = [Windows.Point]::new(128, 128)
-    $approach = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ap), 7), $c, 124, 124) }
     $HcPrev.Source = New-ColoredCircle
-    $heads = 'hitcircle', 'hitcircleoverlay', 'sliderstartcircle', 'sliderstartcircleoverlay'
-    if ($HcInstafade.IsChecked) {
-        foreach ($k in $heads) { Set-Override $k (New-EmptyElement $k) 'instafade (empty)' -Quiet }
-        Set-HitNumbers
-    } else {
-        $white = [Windows.Media.RadialGradientBrush]::new([Windows.Media.Colors]::White, [Windows.Media.Color]::FromRgb(208, 208, 214))
-        $circle = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($white, $null, $c, 118, 118) }
-        $overlay = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ring), $w), $c, 118 - $w / 2, 118 - $w / 2) }
-        foreach ($k in $heads) { if ($script:over[$k].Label -like 'instafade*') { [void]$script:over.Remove($k) } }
-        Set-Override 'hitcircle' (Save-Pair $circle 'hitcircle') 'generated in Designer' -Quiet
-        Set-Override 'hitcircleoverlay' (Save-Pair $overlay 'hitcircleoverlay') 'generated in Designer' -Quiet
-        if ($script:over['default-1'].Label -eq 'instafade') { Set-HitNumbers; Update-IniForm }   # back to plain digits
-    }
+    $white = [Windows.Media.RadialGradientBrush]::new([Windows.Media.Colors]::White, [Windows.Media.Color]::FromRgb(208, 208, 214))
+    $circle = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($white, $null, $c, 118, 118) }
+    $overlay = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ring), $w), $c, 118 - $w / 2, 118 - $w / 2) }
+    $approach = New-Canvas 256 256 { param($dc) $dc.DrawEllipse($null, [Windows.Media.Pen]::new((New-Brush $ap), 7), $c, 124, 124) }
+    Set-Override 'hitcircle' (Save-Pair $circle 'hitcircle') 'generated in Designer' -Quiet
+    Set-Override 'hitcircleoverlay' (Save-Pair $overlay 'hitcircleoverlay') 'generated in Designer' -Quiet
     Set-Override 'approachcircle' (Save-Pair $approach 'approachcircle') 'generated in Designer' -Quiet
-    if ($HcOwnAp.IsChecked) { [void](Set-OwnApproach) }
+    if (Test-InstafadeNumbers) { Set-HitNumbers }   # the skin's numbers hold its old circle: use plain digits
+    $why = Update-CircleEffects
     Update-All
+    if ($why) { $Status.Text = $why }
 }
 
 # one click: every HP bar part becomes empty
@@ -1479,7 +1564,7 @@ function Hide-HpBar {
 function Invoke-NumberGen {
     $font = $NumFont.Text.Trim(); if (-not $font) { $font = 'Segoe UI' }
     $fill = Get-Col $NumFill; $edge = Get-Col $NumOutline
-    if ($NumDefault.IsChecked) { Set-HitNumbers }
+    if ($NumDefault.IsChecked) { Undo-CircleEffects; Set-HitNumbers; [void](Update-CircleEffects) }
     if ($NumScore.IsChecked) {
         Set-Ini 'Fonts' 'ScorePrefix' ''
         $chars = [ordered]@{ 'score-x' = 'x'; 'score-percent' = '%'; 'score-comma' = ','; 'score-dot' = '.' }
@@ -2137,6 +2222,32 @@ function Save-OverBase {
     $Status.Text = "Updated '$name' (backup: backups\$([IO.Path]::GetFileName($zip))). In osu!, re-select the skin to reload it."
 }
 
+function Confirm-Delete($text) { [Windows.MessageBox]::Show($win, $text, 'Delete skin', 'YesNo', 'Warning', 'No') -eq 'Yes' }
+
+# a skin from the list (its radio button), folder and all, to the Recycle Bin
+function Remove-Skin($rb) {
+    $dir = $rb.Tag; $name = [IO.Path]::GetFileName($dir); $isBase = $script:baseDir -eq $dir
+    $text = "Delete the skin '$name'?`n`nThe whole folder moves to the Recycle Bin, so you can restore it from there. If osu! is using this skin, pick another one in osu! first."
+    if ($isBase) { $text += "`n`nYou are editing this skin now. Skin studio will switch to Blank." }
+    if (-not (Confirm-Delete $text)) { return }
+    Stop-Sound
+    # parts you already took from this skin stay in your new skin: keep a copy of their files
+    $used = @($script:over.Values) + @(foreach ($s in $script:insta, $script:ownAp) { if ($s) { $s.Over.Values | ForEach-Object { $_.Was } } })
+    foreach ($o in $used) {
+        if (-not $o -or -not @($o.Files | Where-Object { $_.StartsWith("$dir\") }).Count) { continue }
+        $work = New-WorkDir
+        $o.Files = @(foreach ($f in $o.Files) { $c = Join-Path $work ([IO.Path]::GetFileName($f)); [IO.File]::Copy($f, $c, $true); $c })
+    }
+    # AllDialogs: Windows itself warns when something is too big for the Recycle Bin and would be gone for good
+    $err = $null
+    try { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($dir, 'AllDialogs', 'SendToRecycleBin') } catch { $err = $_.Exception.GetBaseException().Message }
+    if ([IO.Directory]::Exists($dir)) { $Status.Text = "'$name' was not deleted. $err"; return }
+    $script:skinDirs = @($script:skinDirs | Where-Object { $_.FullName -ne $dir })
+    $SkinList.Children.Remove($rb); $SkinCount.Text = "YOUR SKINS ($($script:skinDirs.Count))"
+    if ($isBase) { $blank.IsChecked = $true } else { Update-All }
+    $Status.Text = "Moved '$name' to the Recycle Bin."
+}
+
 function Export-Osk {
     $name = Get-SafeName
     if (-not $name) { $Status.Text = 'Type a name for the skin first.'; return }
@@ -2305,7 +2416,7 @@ try {
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'BrowserBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -2361,7 +2472,13 @@ try {
     foreach ($d in $script:skinDirs) {
         $rb = [Windows.Controls.RadioButton]::new(); $rb.Style = $win.Resources['SkinItem']; $rb.GroupName = 'base'
         $t = [Windows.Controls.TextBlock]::new(); $t.Text = $d.Name; $t.TextTrimming = 'CharacterEllipsis'   # colour inherits from the item
-        $rb.Content = $t; $rb.ToolTip = $d.Name; $rb.Tag = $d.FullName
+        $bin = [Windows.Controls.Button]::new(); $bin.Style = $win.Resources['SkinBin']; $bin.Content = [string][char]0xE74D; $bin.Tag = $rb
+        $bin.ToolTip = 'Delete this skin (moves it to the Recycle Bin)'; [Windows.Automation.AutomationProperties]::SetName($bin, "Delete $($d.Name)")
+        $bin.Margin = [Windows.Thickness]::new(6, -2, -8, -2); $t.VerticalAlignment = 'Center'
+        $bin.Add_Click({ param($s) Remove-Skin $s.Tag })
+        $dp = [Windows.Controls.DockPanel]::new(); [Windows.Controls.DockPanel]::SetDock($bin, 'Right')
+        [void]$dp.Children.Add($bin); [void]$dp.Children.Add($t)
+        $rb.Content = $dp; $rb.ToolTip = $d.Name; $rb.Tag = $d.FullName
         [void]$SkinList.Children.Add($rb)
     }
     $SkinCount.Text = "YOUR SKINS ($($script:skinDirs.Count))"
@@ -2379,6 +2496,7 @@ try {
     }
     $CurGo.Add_Click({ Invoke-CursorGen })
     $HcGo.Add_Click({ Invoke-CircleGen })
+    $HcInstafade.Add_Click({ Switch-Instafade })
     $HcOwnAp.Add_Click({
             if ($HcOwnAp.IsChecked -and $HcApproach.Tag -eq '#FFFFFF') { [void](Select-Color $HcApproach) }   # still the default: ask for a colour
             Switch-OwnApproach
@@ -2400,6 +2518,7 @@ try {
     $ImportBtn.Add_Click({ Import-ForSelected })
     $ResetBtn.Add_Click({ Reset-Selected })
     $HideHp.Add_Click({ Hide-HpBar })
+    $BrowserBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Beatmap-Browser' })
     $ModuleBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Skin-Studio/blob/main/docs/MODULE.md' })
     $script:soundCopies = @{}
     # play mode: runs only while the mouse is over the preview; stops when it leaves or you switch to another window (osu!)
