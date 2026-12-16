@@ -791,7 +791,7 @@ $xaml = @'
         <CheckBox x:Name="HcOwnAp" Content="Approach circle in its own colour" Margin="0,0,0,6"
                   ToolTip="Uses the Approach colour above exactly, with any skin's circles. osu! always tints both circles with the combo colour, so this makes the combo colours white and paints the colours into the images. Limits: every circle uses your Combo1 colour, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!."/>
         <CheckBox x:Name="HcInstafade" Content="Instafade: gone the moment you hit"
-                  ToolTip="Works on the selected skin's own circles and slider heads, no need to generate. The circle moves into the number images, which osu! removes instantly on hit, so there is no fade or grow effect. Untick to undo. Limits: every circle uses your Combo1 colour, and combos above 9 show only their last digit."/>
+                  ToolTip="Works on the selected skin's own circles and slider heads, no need to generate. The circle moves into the number images, which osu! removes instantly on hit, so there is no fade or grow effect. Untick to undo. Limits: every circle uses your Combo1 colour, combos above 9 show only their last digit, and the slider body still fades out at its end (osu! draws that itself, no skin can change it)."/>
         <Button x:Name="HcGo" Content="Generate &amp; use" Margin="0,14,0,0"/>
        </StackPanel>
       </Border>
@@ -1470,12 +1470,21 @@ function Test-InstafadeNumbers {
     $w -ge 100 -and $overlap -ge $w * 0.75
 }
 
+# What instafade needs besides the numbers. Without slider start circle files osu! draws a slider head like a normal circle.
+# And numbers only vanish from skin version 2 on (version 1, also when skin.ini has no Version, grows and fades them with the circle).
+function Set-InstafadeHeads($state) {
+    foreach ($k in 'sliderstartcircle', 'sliderstartcircleoverlay') { if (@(Get-Current $k).Count) { Set-EffectPart $state $k @() 'instafade (removed: same as the hit circle)' } }
+    $v = ((Get-Ini 'Version') -replace '//.*').Trim(); $n = 0.0
+    if (-not $v -or ([double]::TryParse($v, 'Float', [Globalization.CultureInfo]::InvariantCulture, [ref]$n) -and $n -lt 2)) { Set-EffectIni $state 'General' 'Version' '2.0' }
+}
+
 # Instafade from the skin's own art: circle (in the Combo1 colour), overlay and digit go into the number images,
-# which osu! removes the instant you hit, and the circle images become empty. Slider heads work the same way.
+# which osu! removes the instant you hit, and the circle images become empty. Slider heads follow (Set-InstafadeHeads).
 # osu! draws the numbers at 0.8 scale, so the circle goes in at 1 / 0.8 = 1.25 to keep its size. Returns why it can't, or nothing.
 function Set-Instafade {
     if (-not @(Get-Current 'hitcircle').Count) { return 'This skin has no hit circle of its own. Pick one in Elements > Circles, or click Generate & use in Designer, then tick Instafade.' }
     if (Test-InstafadeNumbers) { return 'This skin already has instafade: its circles are inside the number images.' }
+
     $hc = Get-SkinImage 'hitcircle'; $ov = Get-SkinImage 'hitcircleoverlay'
     if (-not $hc -and -not $ov) { return 'The hit circle is hidden in this skin, so there is nothing to make instafade from.' }
     $combo = Get-Combo1
@@ -1499,7 +1508,8 @@ function Set-Instafade {
         $img = New-Canvas $size $size { param($dc) foreach ($l in $layers) { $dc.DrawImage($l.Bmp, [Windows.Rect]::new(($size - $l.W) / 2, ($size - $l.H) / 2, $l.W, $l.H)) } }
         Set-EffectPart $state "default-$i" (Save-Pair $img "default-$i") 'instafade'
     }
-    foreach ($k in 'hitcircle', 'hitcircleoverlay', 'sliderstartcircle', 'sliderstartcircleoverlay') { Set-EffectPart $state $k (New-EmptyElement $k) 'instafade (inside the numbers)' }
+    foreach ($k in 'hitcircle', 'hitcircleoverlay') { Set-EffectPart $state $k (New-EmptyElement $k) 'instafade (inside the numbers)' }
+    Set-InstafadeHeads $state
     Set-EffectIni $state 'Fonts' 'HitCirclePrefix' ''
     Set-EffectIni $state 'Fonts' 'HitCircleOverlap' "$($size / 2)"   # digits stack exactly, the last one covers the rest
     $script:insta = $state

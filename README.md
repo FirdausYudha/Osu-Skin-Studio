@@ -47,7 +47,7 @@ Also check out [osu! beatmap browser](https://github.com/FirdausYudha/Osu-Beatma
 **Designer**
 - **Cursor**: fill and border colour, size, glow, and a trail that is matching, none, or kept as it is.
 - **Hit circles**: a white circle (osu! tints it with your combo colours), a coloured ring, and an approach circle.
-- **Instafade**: circles and slider heads disappear the instant you hit them, with no fade or grow. Tick it in Elements > Circles (or Designer) and it is made from the selected skin's own circle, overlay and numbers; untick to undo. The circle moves into the number images, so every circle uses Combo1 and combos above 9 show only their last digit.
+- **Instafade**: circles and slider heads disappear the instant you hit them, with no fade or grow. Tick it in Elements > Circles (or Designer) and it is made from the selected skin's own circle, overlay and numbers; untick to undo. The circle moves into the number images, so every circle uses Combo1 and combos above 9 show only their last digit. The slider body still fades at its end, which osu!stable does itself.
 - **Approach circle in its own colour**: osu! always tints the circle and the approach circle with the same combo colour. Tick this in Hit circles and the approach circle gets exactly the Approach colour, with any skin's circles (untick to undo). It makes the combo colours white and paints the colours into the images, so every circle uses Combo1, and maps with their own combo colours still tint both unless you ignore beatmap skins in osu!.
 - **Hide in game**: hide the HP bar in one click.
 - **Numbers**: hit circle and score numbers drawn in any font on your PC, with fill and outline colours.
