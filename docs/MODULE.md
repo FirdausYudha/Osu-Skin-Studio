@@ -23,6 +23,8 @@ Sizes and rules come from the [osu! wiki skinning pages](https://osu.ppy.sh/wiki
 15. [skin.ini settings](#15-skinini-settings)
 16. [Testing and sharing](#16-testing-and-sharing)
 
+**Making an osu!mania skin?** Notes, keys, stage, lights, hitsounds and `[Mania]` settings have their own guide: [osu!mania module](MODULE-MANIA.md).
+
 ---
 
 ## 1. Basics every skin part follows

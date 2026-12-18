@@ -14,7 +14,7 @@ Also check out [osu! beatmap browser](https://github.com/FirdausYudha/Osu-Beatma
 
 **Mix & match**
 - Choose a base skin (with search), start blank from osu!'s default, or use the starter template (generated cursor, hit circles and numbers).
-- About 180 elements in 9 groups. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
+- Over 200 elements in 10 groups, for osu! and **osu!mania**. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
 - **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
 - The skin list on the left can be resized (drag the gap next to it) or hidden with the menu button or **Ctrl+B**, to give the elements more room.
 - **Delete a skin** with the bin button next to its name in the list. It asks first and moves the folder to the Recycle Bin. Parts you already took from it stay in your new skin.
@@ -36,8 +36,22 @@ Also check out [osu! beatmap browser](https://github.com/FirdausYudha/Osu-Beatma
   - Play mode only runs while the mouse is over the preview (at most 60 frames a second), and stops when you switch to osu!, so it costs nothing while you play.
   - Mouse wheel or **+ / −** to zoom, right-drag to move (outside play mode), drag the bar under it to make it taller.
   - The approach circle animation pauses when the window is in the background.
+  - Mania: your stage with notes, hold notes and keys for the key count you pick. Play mode drops notes: press osu!'s default keys (4K `D F J K`, 7K `S D F Space J K L`) or click the columns.
 - Stop a playing sound with the **stop** button, **Esc**, or by clicking its ▶ again.
 
+**osu!mania** ([step-by-step module](docs/MODULE-MANIA.md))
+- Elements > **Mania** has every mania part: notes, hold notes, keys, stage, lights, judgements and combo burst, plus the hitsounds mania plays.
+- **All** next to a skin takes its complete mania look: every image, also the ones its `skin.ini` keeps in subfolders, and its settings for each key count. **Undo** brings yours back.
+- **Stage settings** for 1K to 18K: column width, hit position, judgement and combo position, colours, and more. The preview follows while you type.
+- Parts you change work in every key count, even in skins whose `[Mania]` sections point to other files.
+- Not in the preview: notes going up, bar lines, and repeated hold note bodies. They work in osu!.
+
+**Updates**
+- Skin studio updates itself from this repository when it starts: it compares its files with the newest version on GitHub and downloads only what changed, in the background. A pink **Restart to update** button shows when it's ready.
+- **Update** (top right) checks right away, and has the switch to turn automatic updates off. When off, skin studio only contacts GitHub when you click it.
+- Every file is checked before anything is replaced, and the old version is kept in `backups`. If something fails, the old version stays. Your skins, settings and AI key are never touched. Changes you made to the program's own files are replaced (find them in `backups`).
+- In a Git clone it never overwrites files, it only tells you there is something new: use `git pull`.
+- `osu-skin-studio.exe` only starts the script, so it isn't updated.
 **AI theme** (optional)
 - Describe a look ("deep ocean at night, neon cyan"). The AI picks combo, cursor, hit circle, number and slider colours, plus hitsounds from one of your skins, then everything is generated.
 - **Local**: any model in [LM Studio](https://lmstudio.ai) or Ollama. Start LM Studio's server (Developer tab), click **Load list**, pick a model. Free, and nothing leaves your PC.

@@ -25,6 +25,8 @@ public static class Px {
         }
         return sum;
     }
+    // premultiplied pixels without alpha are added to what is behind them (osu!'s additive blending)
+    public static void NoAlpha(byte[] p) { for (int i = 3; i < p.Length; i += 4) p[i] = 0; }
     // multiply by a colour, the way osu! applies combo colours (white = unchanged)
     public static void Mul(byte[] p, byte r, byte g, byte b) {
         for (int i = 0; i < p.Length; i += 4) {
@@ -82,14 +84,53 @@ $CATALOG = [ordered]@{
                     'spinner-circle', 'spinner-background', 'spinner-approachcircle', 'spinner-clear', 'spinner-spin',
                     'count1', 'count2', 'count3', 'go', 'ready', 'section-pass', 'section-fail',
                     'pause-overlay', 'fail-background', 'ranking-panel', 'menu-back', 'menu-background', 'welcome_text'
+    # standard names, shared by every key count; a skin's [Mania] sections can point each one at another file
+    'Mania'       = @(foreach ($c in '1', '2', 'S') { "mania-note$c"; "mania-note${c}H"; "mania-note${c}L"; "mania-note${c}T" }) +
+                    @(foreach ($c in '1', '2', 'S') { "mania-key$c"; "mania-key${c}D" }) +
+                    'mania-stage-left', 'mania-stage-right', 'mania-stage-bottom', 'mania-stage-hint', 'mania-stage-light', 'lightingN', 'lightingL', 'mania-warningarrow',
+                    'mania-hit300g', 'mania-hit300', 'mania-hit200', 'mania-hit100', 'mania-hit50', 'mania-hit0', 'comboburst-mania'
 }
 $CATALOG['Menu sounds'] = @($CATALOG['Menu sounds'] | ForEach-Object { $_ })   # flatten the nested menu-* list
 $SOUND_GROUPS = 'Hitsounds', 'Taiko & nightcore', 'Game sounds', 'Menu sounds'
 $soundKeys = [Collections.Generic.HashSet[string]]::new()
 foreach ($c in $SOUND_GROUPS) { foreach ($k in $CATALOG[$c]) { [void]$soundKeys.Add($k) } }
 
+# osu!mania has no sounds of its own: it plays these. sliderslide only sounds on maps converted from osu!
+$MANIA_SOUNDS = @(foreach ($set in 'normal', 'soft', 'drum') { foreach ($s in 'hitnormal', 'hitwhistle', 'hitfinish', 'hitclap', 'sliderslide') { "$set-$s" } }) + 'combobreak', 'comboburst'
+$MANIA_KEYS = (1..10) + @(12, 14, 16, 18)
+$maniaKeys = [Collections.Generic.HashSet[string]]::new([string[]]$CATALOG['Mania'])
+$MANIA_INI = @{   # skin.ini lines that replace an image for the whole stage (notes and keys have one per column)
+    'mania-stage-left' = 'StageLeft'; 'mania-stage-right' = 'StageRight'; 'mania-stage-bottom' = 'StageBottom'; 'mania-stage-hint' = 'StageHint'; 'mania-stage-light' = 'StageLight'
+    'lightingN' = 'LightingN'; 'lightingL' = 'LightingL'; 'mania-warningarrow' = 'WarningArrow'
+    'mania-hit0' = 'Hit0'; 'mania-hit50' = 'Hit50'; 'mania-hit100' = 'Hit100'; 'mania-hit200' = 'Hit200'; 'mania-hit300' = 'Hit300'; 'mania-hit300g' = 'Hit300g'
+}
+# L = label, D = osu!'s default, Add = per-column list with (keys + Add) numbers, H = explanation
+$MANIA_FIELDS = @(
+    @{ K = 'ColumnWidth'; L = 'Column width'; D = '30'; Add = 0; H = 'One number for every column, or one per column: 40,30,30,40. The field is 480 high.' }
+    @{ K = 'ColumnStart'; L = 'Stage position (X)'; D = '136'; H = 'ColumnStart: where the first column begins, from the left. The preview always centres the stage.' }
+    @{ K = 'HitPosition'; L = 'Hit position (Y)'; D = '402'; H = 'HitPosition: height of the judgement line, from the top. Higher number = lower on screen (480 = bottom).' }
+    @{ K = 'LightPosition'; L = 'Light position (Y)'; D = '413'; H = 'LightPosition: bottom of the light above a pressed key.' }
+    @{ K = 'ScorePosition'; L = 'Judgement (Y)'; D = '300'; H = 'ScorePosition: where 300 / 200 / miss show up.' }
+    @{ K = 'ComboPosition'; L = 'Combo (Y)'; D = '111'; H = 'ComboPosition: height of the combo number.' }
+    @{ K = 'WidthForNoteHeightScale'; L = 'Note height'; D = 'same as width'; H = 'WidthForNoteHeightScale: notes get the height they would have in a column this wide.' }
+    @{ K = 'ColumnSpacing'; L = 'Gap between columns'; D = '0'; Add = -1; H = 'ColumnSpacing: one number for every gap, or a list.' }
+    @{ K = 'ColumnLineWidth'; L = 'Column lines'; D = '2'; Add = 1; H = 'ColumnLineWidth: thickness of the lines between columns, 0 = none.' }
+    @{ K = 'BarlineHeight'; L = 'Bar line height'; D = '1.2'; H = 'BarlineHeight: the line for every bar of the song, 0 = none. Not in the preview.' }
+    @{ K = 'JudgementLine'; L = 'Extra judgement line'; D = '1'; H = 'JudgementLine: 1 = thin line over the stage hint, 0 = off.' }
+    @{ K = 'KeysUnderNotes'; L = 'Keys under notes'; D = '0'; H = 'KeysUnderNotes: 1 = notes pass over the keys, 0 = behind them.' }
+    @{ K = 'NoteBodyStyle'; L = 'Hold body style'; D = 'repeat'; H = 'NoteBodyStyle: 0 = stretch the body image over the whole hold note, other values repeat it. Needs skin Version 2.5. The preview always stretches.' }
+    @{ K = 'UpsideDown'; L = 'Upside down'; D = '0'; H = 'UpsideDown: 1 = notes always go up. Not in the preview.' }
+    @{ K = 'SpecialStyle'; L = 'Special lane'; D = '0'; H = 'SpecialStyle, for even key counts above 4: 1 = the left lane is special (S), 2 = the right lane.' }
+    @{ K = 'Colour#'; L = 'Column background'; D = '0,0,0,255'; Color = $true; H = 'Colour1 ... for every column. The fourth number is how solid it is: 0 = see-through, 255 = solid.' }
+    @{ K = 'ColourLight#'; L = 'Key light'; D = '55,255,255'; Color = $true; H = 'ColourLight1 ... for every column: colour of the light above a pressed key.' }
+    @{ K = 'ColourColumnLine'; L = 'Column line colour'; D = '255,255,255,255'; Color = $true; H = 'ColourColumnLine' }
+    @{ K = 'ColourJudgementLine'; L = 'Judgement line colour'; D = '255,255,255'; Color = $true; H = 'ColourJudgementLine' }
+    @{ K = 'ColourHold'; L = 'Combo while holding'; D = '255,191,51,255'; Color = $true; H = 'ColourHold: combo number colour during a hold note. Not in the preview.' }
+)
+
 $INI_FIELDS = @(
     @{ K = 'Name'; S = 'General' }, @{ K = 'Author'; S = 'General' },
+    @{ K = 'Version'; S = 'General'; Hint = '2.0 or higher: circle numbers vanish on hit. 2.5 or higher: every osu!mania setting' },
     @{ K = 'CursorCentre'; S = 'General'; Hint = '1 = cursor image centred, 0 = top-left' },
     @{ K = 'CursorExpand'; S = 'General'; Hint = '1 = cursor grows while clicking' },
     @{ K = 'CursorRotate'; S = 'General'; Hint = '1 = cursor spins' },
@@ -110,6 +151,7 @@ $TEMPLATE_INI = '[General]', 'Name: My Skin', 'Author: ', 'Version: 2.7', 'Curso
 $script:over = @{}          # element key -> @{ Files = full paths; Label = where it came from }
 $script:ini = [Collections.Generic.List[string]]::new()
 $script:baseDir = $null; $script:selKey = $null; $script:selKeys = [Collections.Generic.List[string]]::new(); $script:ownAp = $null; $script:insta = $null; $script:cat = 'Hitsounds'; $script:view = 'cat'; $script:genN = 0; $script:loadingIni = $false
+$script:maniaK = 4; $script:maniaFrom = $null; $script:maniaInis = @{}; $script:maniaOpen = $false; $script:mAssets = $null; $script:mPics = @{}
 $script:work = Join-Path $env:TEMP "osu-skin-studio\$PID"
 $settingsFile = Join-Path $PSScriptRoot 'settings.txt'
 
@@ -122,20 +164,22 @@ function Get-ElementNames($key) {
 }
 
 # files for an element inside one skin folder: the first sound found, or the @2x and SD images
-function Find-Element($dir, $key) {
+function Find-Element($dir, $key, [int]$col = -1) {
     if (-not $dir) { return @() }
-    $found = @(foreach ($n in Get-ElementNames $key) { $p = Join-Path $dir $n; if ([IO.File]::Exists($p)) { $p } })
+    $name = $key
+    if ($maniaKeys.Contains("$key")) { $p = Get-ManiaPath $dir $key $col; $dir = [IO.Path]::GetDirectoryName($p); $name = [IO.Path]::GetFileName($p) }
+    $found = @(foreach ($n in Get-ElementNames $name) { $p = Join-Path $dir $n; if ([IO.File]::Exists($p)) { $p } })
     if (Test-Sound $key) { return @($found | Select-Object -First 1) }
     # animation (key-0.png, key-1.png, ...): osu! plays it instead of the plain image, so the frames come first
-    if ([IO.File]::Exists((Join-Path $dir "$key-0.png")) -or [IO.File]::Exists((Join-Path $dir "$key-0@2x.png"))) {
-        $re = "^$([regex]::Escape($key))-(\d+)(@2x)?\.png$"
-        $frames = foreach ($f in [IO.Directory]::GetFiles($dir, "$key-*.png")) { if ([IO.Path]::GetFileName($f) -match $re) { [pscustomobject]@{ F = $f; N = [int]$Matches[1]; Sd = -not $Matches[2] } } }
+    if ([IO.File]::Exists((Join-Path $dir "$name-0.png")) -or [IO.File]::Exists((Join-Path $dir "$name-0@2x.png"))) {
+        $re = "^$([regex]::Escape($name))-(\d+)(@2x)?\.png$"
+        $frames = foreach ($f in [IO.Directory]::GetFiles($dir, "$name-*.png")) { if ([IO.Path]::GetFileName($f) -match $re) { [pscustomobject]@{ F = $f; N = [int]$Matches[1]; Sd = -not $Matches[2] } } }
         $found = @($frames | Sort-Object N, Sd | ForEach-Object F) + $found
     }
     $found
 }
 
-function Get-Frames($files, $key) { $re = "^$([regex]::Escape($key))-\d+(@2x)?\.png$"; foreach ($f in $files) { if ([IO.Path]::GetFileName($f) -match $re) { $f } } }
+function Get-Frames($files, $key) { $re = "^$(if ($maniaKeys.Contains("$key")) { '.+' } else { [regex]::Escape($key) })-\d+(@2x)?\.png$"; foreach ($f in $files) { if ([IO.Path]::GetFileName($f) -match $re) { $f } } }
 
 # the file that shows an element best: the one with the most in it (animations often start with blank or faint frames)
 function Get-Thumb($files) {
@@ -145,9 +189,13 @@ function Get-Thumb($files) {
     $best
 }
 
-function Get-Current($key) {
-    if ($script:over.ContainsKey($key)) { @($script:over[$key].Files) } else { @(Find-Element $script:baseDir $key) }
+function Get-Current($key, [int]$col = -1) {
+    if ($script:over.ContainsKey($key)) { return @($script:over[$key].Files) }
+    @(Find-Element $(if ($script:maniaFrom -and $maniaKeys.Contains("$key")) { $script:maniaFrom.Dir } else { $script:baseDir }) $key $col)
 }
+
+# the installed skin an element comes from when you haven't changed it: the base, or the skin you took the mania look from
+function Get-SourceDir($key) { if ($script:maniaFrom -and $maniaKeys.Contains("$key")) { $script:maniaFrom.Src } else { $script:baseDir } }
 
 function Get-Ini($key) {
     foreach ($l in $script:ini) { if ($l -match "^\s*$([regex]::Escape($key))\s*:(.*)$") { return $Matches[1].Trim() } }
@@ -201,6 +249,12 @@ function Copy-Tree($from, $to) {
 function Build-Skin($target, [switch]$InPlace) {
     [void][IO.Directory]::CreateDirectory($target)
     if (-not $InPlace -and $script:baseDir) { Copy-Tree $script:baseDir $target }
+    if ($script:maniaFrom) {   # another skin's mania look: the base's own standard mania files would mix with it
+        foreach ($f in [IO.Directory]::GetFiles($target, '*.png')) {
+            if ([IO.Path]::GetFileName($f) -match '^(.+?)(-\d+)?(@2x)?\.png$' -and $maniaKeys.Contains($Matches[1])) { [IO.File]::Delete($f) }
+        }
+        Copy-Tree $script:maniaFrom.Dir $target   # its skin.ini is replaced below
+    }
     foreach ($k in @($script:over.Keys)) {
         $o = $script:over[$k]
         if ($InPlace -and @($o.Files | Where-Object { [IO.Path]::GetDirectoryName($_) -eq $target }).Count) { continue }
@@ -213,7 +267,7 @@ function Build-Skin($target, [switch]$InPlace) {
         }
         foreach ($f in $o.Files) { [IO.File]::Copy($f, (Join-Path $target ([IO.Path]::GetFileName($f))), $true) }
     }
-    [IO.File]::WriteAllLines((Join-Path $target 'skin.ini'), [string[]]$script:ini, [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllLines((Join-Path $target 'skin.ini'), [string[]]@(Get-BuildIni), [Text.UTF8Encoding]::new($false))
 }
 
 function New-WorkDir { $script:genN++; $d = Join-Path $script:work $script:genN; [void][IO.Directory]::CreateDirectory($d); $d }
@@ -270,6 +324,274 @@ function New-Glyph($text, $font, $em, $fill, $outline) {
     New-Canvas $w $h { param($dc) $dc.DrawGeometry((New-Brush $fill), [Windows.Media.Pen]::new((New-Brush $outline), $em * 0.06), $geo) }
 }
 
+# ---------- osu!mania (logic) ----------
+# skin.ini has one [Mania] section per key count. Each can set sizes and point columns at other image files;
+# without those lines osu! uses the standard names (mania-note1 ...), spread over the columns like this:
+$MANIA_LAYOUT = @{ 1 = 'S'; 2 = '11'; 3 = '1S1'; 4 = '1221'; 5 = '12S21'; 6 = '121121'; 7 = '121S121'; 8 = '12122121'; 9 = '1212S2121' }
+
+# the column types (1, 2, S) of a key count; SpecialStyle 1 / 2 puts an S lane at the left / right of even key counts above 4
+function Get-ManiaLayout([int]$k, $special = '') {
+    if ($k -ge 10) { return (Get-ManiaLayout ($k / 2) $special) + (Get-ManiaLayout ($k / 2) $(if ("$special" -eq '1') { '2' } elseif ("$special" -eq '2') { '1' })) }   # two stages
+    if ($k -gt 4 -and $k % 2 -eq 0) { if ("$special" -eq '1') { return 'S' + $MANIA_LAYOUT[$k - 1] } elseif ("$special" -eq '2') { return $MANIA_LAYOUT[$k - 1] + 'S' } }
+    "$($MANIA_LAYOUT[$k])"
+}
+
+# the skin.ini line that can replace an element's file (per column for notes and keys); nothing for comboburst-mania
+function Get-ManiaIniKey($key, $col) {
+    if ($key -match '^mania-(key|note)[12S](\w?)$') { return $(if ($Matches[1] -eq 'key') { 'KeyImage' } else { 'NoteImage' }) + $col + $Matches[2].ToUpper() }
+    $MANIA_INI["$key"]
+}
+
+# every [Mania] section as key count -> settings
+function Read-ManiaIni($lines) {
+    $all = @{}; $cur = $null
+    foreach ($l in $lines) {
+        if ($l -match '^\s*\[(.+?)\]') { $cur = $null; if ($Matches[1].Trim() -eq 'Mania') { $cur = @{} } }
+        elseif ($null -ne $cur -and $l -match '^\s*(\w+)\s*:(.*)$') {
+            $n = $Matches[1]; $v = ($Matches[2] -replace '//.*').Trim()
+            if ($n -eq 'Keys') { $k = 0; if ([int]::TryParse($v, [ref]$k) -and -not $all.ContainsKey($k)) { $all[$k] = $cur } }
+            elseif (-not $cur.ContainsKey($n)) { $cur[$n] = $v }
+        }
+    }
+    $all
+}
+
+# the [Mania] sections of a skin folder, read once
+function Get-DirMania($dir) {
+    if (-not $script:maniaInis.ContainsKey($dir)) {
+        $p = Join-Path $dir 'skin.ini'
+        $script:maniaInis[$dir] = Read-ManiaIni $(if ([IO.File]::Exists($p)) { [IO.File]::ReadAllLines($p) })
+    }
+    $script:maniaInis[$dir]
+}
+
+# where a skin keeps a mania element for the chosen key count (full path, no extension); -1 = the first column that uses it
+function Get-ManiaPath($dir, $key, [int]$col = -1) {
+    $root = Join-Path $dir $key
+    $sec = (Get-DirMania $dir)[[int]$script:maniaK]
+    if (-not $sec) { return $root }
+    if ($col -lt 0 -and $key -match '^mania-(key|note)([12S])') { $col = (Get-ManiaLayout $script:maniaK $sec['SpecialStyle']).IndexOf($Matches[2].ToUpper()); if ($col -lt 0) { return $root } }
+    $ik = Get-ManiaIniKey $key $col
+    $p = if ($ik) { $sec[$ik] }
+    if (-not $p) { return $root }
+    try { $full = [IO.Path]::GetFullPath((Join-Path $dir ($p -replace '\.png$'))) } catch { return $root }
+    if ($full.StartsWith("$dir\", [StringComparison]::OrdinalIgnoreCase)) { $full } else { $root }   # never read outside the skin folder
+}
+
+# images taken from a [Mania] path have their own names (Bar\note1.png): give them the element's standard name
+function ConvertTo-ManiaNames($key, $files) {
+    $re = "^$([regex]::Escape($key))(-\d+)?(@2x)?\.png$"
+    $leaves = @($files | ForEach-Object { [IO.Path]::GetFileName($_) })
+    if (-not @($leaves | Where-Object { $_ -notmatch $re }).Count) { return $files }
+    $anim = [bool]@($leaves | Where-Object { $_ -match '-0(@2x)?\.png$' }).Count
+    $dir = New-WorkDir
+    foreach ($f in $files) {
+        $end = if ($anim -and $f -match '(-\d+(@2x)?\.png)$') { $Matches[1] } elseif ($f -like '*@2x.png') { '@2x.png' } else { '.png' }
+        $p = Join-Path $dir "$key$end"; [IO.File]::Copy($f, $p, $true); $p
+    }
+}
+
+# first and last + 1 line of a key count's [Mania] section in the skin.ini being edited
+function Find-ManiaSection([int]$k) {
+    $lines = $script:ini
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -notmatch '^\s*\[\s*Mania\s*\]') { continue }
+        $hit = $false
+        for ($e = $i + 1; $e -lt $lines.Count -and $lines[$e] -notmatch '^\s*\['; $e++) { if ($lines[$e] -match "^\s*Keys\s*:\s*$k\b") { $hit = $true } }
+        if ($hit) { return ($i + 1), $e }
+        $i = $e - 1
+    }
+}
+
+# set or remove (empty value) one setting of one key count, creating its section if needed
+function Set-ManiaIni([int]$k, $key, $value) {
+    $lines = $script:ini; $s = Find-ManiaSection $k
+    if (-not $s) { if ($value -ne '') { foreach ($l in '', '[Mania]', "Keys: $k", "${key}: $value") { $lines.Add($l) } }; return }
+    $end = $s[1]
+    for ($i = $s[0]; $i -lt $end; $i++) {
+        if ($lines[$i] -match "^\s*$([regex]::Escape($key))\s*:") { if ($value -eq '') { $lines.RemoveAt($i) } else { $lines[$i] = "${key}: $value" }; return }
+    }
+    if ($value -eq '') { return }
+    while ($end -gt $s[0] -and $lines[$end - 1].Trim() -eq '') { $end-- }
+    $lines.Insert($end, "${key}: $value")
+}
+
+function Get-ManiaLines($lines) { $on = $false; foreach ($l in $lines) { if ($l -match '^\s*\[') { $on = $l -match '^\s*\[\s*Mania\s*\]' }; if ($on) { $l } } }
+
+# swaps all [Mania] sections of the skin.ini being edited for another skin's
+function Set-ManiaLines($new) {
+    $on = $false
+    $keep = @(foreach ($l in $script:ini) { if ($l -match '^\s*\[') { $on = $l -match '^\s*\[\s*Mania\s*\]' }; if (-not $on) { $l } })
+    $script:ini = [Collections.Generic.List[string]]::new([string[]]($keep + @('') + @($new)))
+}
+
+# copies a skin's whole mania look to a folder: standard files, files its [Mania] sections point at, and those sections
+function Copy-ManiaSet($from, $to) {
+    $was = $script:maniaK; $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    try {
+        foreach ($k in @(0) + @((Get-DirMania $from).Keys)) {   # 0 has no section: the standard names
+            $script:maniaK = $k
+            $lay = if ($k) { Get-ManiaLayout $k (Get-DirMania $from)[$k]['SpecialStyle'] } else { '' }
+            foreach ($key in $CATALOG['Mania']) {
+                $t = if ($key -match '^mania-(key|note)([12S])') { $Matches[2] }
+                $cols = if ($k -and $t) { 0..($lay.Length - 1) | Where-Object { [string]$lay[$_] -eq $t } } else { -1 }
+                foreach ($c in $cols) {
+                    foreach ($f in @(Find-Element $from $key $c)) {
+                        if (-not $f -or -not $seen.Add($f)) { continue }
+                        $p = $to + $f.Substring($from.Length); [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($p)); [IO.File]::Copy($f, $p, $true)
+                    }
+                }
+            }
+        }
+    } finally { $script:maniaK = $was }
+    $ini = Join-Path $from 'skin.ini'
+    [IO.File]::WriteAllLines((Join-Path $to 'skin.ini'), [string[]]@(if ([IO.File]::Exists($ini)) { Get-ManiaLines ([IO.File]::ReadAllLines($ini)) }))
+}
+
+# skin.ini as it is saved. An element you changed is saved under its standard name, so [Mania] lines that point it elsewhere are left out
+function Get-BuildIni {
+    $mine = @($script:over.Keys | Where-Object { $maniaKeys.Contains("$_") })
+    if (-not $mine.Count) { return $script:ini.ToArray() }
+    $all = Read-ManiaIni $script:ini; $drop = @{}
+    foreach ($k in $all.Keys) {
+        $drop[$k] = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $lay = Get-ManiaLayout $k $all[$k]['SpecialStyle']
+        foreach ($m in $mine) {
+            if ($m -match '^mania-(key|note)([12S])') { $t = $Matches[2]; for ($i = 0; $i -lt $lay.Length; $i++) { if ([string]$lay[$i] -eq $t) { [void]$drop[$k].Add((Get-ManiaIniKey $m $i)) } } }
+            else { [void]$drop[$k].Add("$(Get-ManiaIniKey $m 0)") }
+        }
+    }
+    $out = [Collections.Generic.List[string]]::new(); $lines = $script:ini; $set = $null
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i] -match '^\s*\[') {
+            $set = $null
+            if ($lines[$i] -match '^\s*\[\s*Mania\s*\]') {
+                for ($e = $i + 1; $e -lt $lines.Count -and $lines[$e] -notmatch '^\s*\['; $e++) { if ($lines[$e] -match '^\s*Keys\s*:\s*(\d+)') { $set = $drop[[int]$Matches[1]]; break } }
+            }
+        } elseif ($set -and $lines[$i] -match '^\s*(\w+)\s*:' -and $set.Contains($Matches[1])) { continue }
+        $out.Add($lines[$i])
+    }
+    $out.ToArray()
+}
+
+# numbers from a mania setting, filled up to $n values with the default
+function Get-ManiaNums($ini, $name, [int]$n, [double]$default) {
+    $p = @("$($ini[$name])" -split '\s*,\s*'); $v = 0.0
+    @(for ($i = 0; $i -lt $n; $i++) { if ($i -lt $p.Count -and [double]::TryParse($p[$i], 'Float', [Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { $v } else { $default } })
+}
+
+function Get-ManiaColor($ini, $name, $default) {
+    $p = @("$($ini[$name])" -split '\s*,\s*'); if ($p.Count -lt 3) { $p = @($default -split ',') }
+    try { [Windows.Media.Color]::FromArgb($(if ($p.Count -gt 3) { [byte]$p[3] } else { 255 }), [byte]$p[0], [byte]$p[1], [byte]$p[2]) } catch { [Windows.Media.Colors]::Black }
+}
+
+# what the settings form shows and writes: 'Colour#' stands for Colour1 ... ColourK; one number fills a whole per-column list
+function Get-ManiaField($f) {
+    $sec = (Read-ManiaIni $script:ini)[[int]$script:maniaK]; if (-not $sec) { return '' }
+    if ($f.K -notlike '*#') { return "$($sec[$f.K])" }
+    $v = @(1..$script:maniaK | ForEach-Object { "$($sec[$f.K.Replace('#', "$_")])" } | Select-Object -Unique)
+    if ($v.Count -eq 1) { $v[0] } else { '' }
+}
+function Set-ManiaField($f, $text) {
+    $k = $script:maniaK
+    if ($f.K -like '*#') { foreach ($i in 1..$k) { Set-ManiaIni $k $f.K.Replace('#', "$i") $text }; return }
+    if ($f.ContainsKey('Add') -and $text -match '^[\d.]+$') { $n = $k + $f.Add; $text = if ($n -gt 0) { (@($text) * $n) -join ',' } else { '' } }
+    Set-ManiaIni $k $f.K $text
+}
+
+# "columns 1 and 4 in 4K", so the standard names make sense
+function Get-ManiaHint($key) {
+    $what = switch -Regex ($key) {
+        '^mania-note.H$' { 'Start of a hold note' } '^mania-note.L$' { 'Body of a hold note, stretched to its length' } '^mania-note.T$' { 'End of a hold note. Missing = osu! uses the start image, flipped from skin Version 2.5' }
+        '^mania-note' { 'Normal note' } '^mania-key.D$' { 'Key while pressed' } '^mania-key' { 'Key while not pressed' }
+        'stage-left' { 'Left edge of the stage, stretched to its full height' } 'stage-right' { 'Right edge of the stage, stretched to its full height' }
+        'stage-bottom' { 'Drawn over the bottom of the stage, not stretched' } 'stage-hint' { 'The judgement line, at HitPosition' } 'stage-light' { 'Light above a pressed key, coloured by ColourLight' }
+        'lightingN' { 'Flash when you hit a note (colours are added to the background)' } 'lightingL' { 'Light while you hold a hold note (colours are added to the background)' }
+        'warningarrow' { 'Arrow shown shortly before the map starts; draw it pointing down' } 'hit300g' { 'The best judgement, MAX (rainbow 300)' }
+        'mania-hit' { 'Judgement, shown at ScorePosition' } 'comboburst' { 'Picture that slides in at combo milestones, up to 768 px high' }
+    }
+    if ($key -notmatch '^mania-(key|note)([12S])') { return "$what." }
+    $t = $Matches[2]; $sec = (Read-ManiaIni $script:ini)[[int]$script:maniaK]; $lay = Get-ManiaLayout $script:maniaK $(if ($sec) { $sec['SpecialStyle'] })
+    $cols = @(for ($i = 0; $i -lt $lay.Length; $i++) { if ([string]$lay[$i] -eq $t) { $i + 1 } })
+    "$what. $(if ($cols.Count) { "$($script:maniaK)K uses it in column $($cols -join ', ')." } else { "$($script:maniaK)K doesn't use it, other key counts do." })"
+}
+
+# ---------- updates from GitHub (logic) ----------
+# These run in a background runspace, so they only use each other and their parameters.
+$UPDATE_API = 'https://api.github.com/repos/FirdausYudha/Osu-Skin-Studio'
+$UPDATE_RAW = 'https://raw.githubusercontent.com/FirdausYudha/Osu-Skin-Studio'
+
+function Get-Web($url) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $c = [Net.WebClient]::new(); $c.Headers.Add('User-Agent', 'osu-skin-studio')
+    try { , $c.DownloadData($url) } finally { $c.Dispose() }
+}
+
+# git's own fingerprint of a file
+function Get-BlobSha([byte[]]$bytes) {
+    $sha = [Security.Cryptography.SHA1]::Create()
+    try { ([BitConverter]::ToString($sha.ComputeHash([byte[]]([Text.Encoding]::ASCII.GetBytes("blob $($bytes.Length)") + [byte]0 + $bytes))) -replace '-').ToLower() } finally { $sha.Dispose() }
+}
+
+# CRLF <-> LF without touching any other byte (GitHub stores LF, Windows scripts use CRLF)
+function Set-LineEnds([byte[]]$bytes, $eol) { $l1 = [Text.Encoding]::GetEncoding(28591); , $l1.GetBytes($l1.GetString($bytes).Replace("`r`n", "`n").Replace("`n", $eol)) }
+
+function Test-SameFile($path, $sha) {
+    if (-not [IO.File]::Exists($path)) { return $false }
+    $b = [IO.File]::ReadAllBytes($path)
+    (Get-BlobSha $b) -eq $sha -or (Get-BlobSha (Set-LineEnds $b "`n")) -eq $sha
+}
+
+# the newest commit on main and the app files that differ from it (tools/ and dotfiles aren't part of the app)
+function Find-Update($dir, $api) {
+    $c = [Text.Encoding]::UTF8.GetString((Get-Web "$api/commits/main")) | ConvertFrom-Json
+    $tree = [Text.Encoding]::UTF8.GetString((Get-Web "$api/git/trees/$($c.sha)?recursive=1")) | ConvertFrom-Json
+    $files = @(foreach ($f in $tree.tree) {
+            if ($f.type -ne 'blob' -or $f.path -match '^(tools/|\.)|\.\.|[:\\]') { continue }
+            if (-not (Test-SameFile (Join-Path $dir $f.path) $f.sha)) { @{ Path = $f.path; Sha = $f.sha } }
+        })
+    if (-not @($tree.tree | Where-Object { $_.path -eq 'skin-studio.ps1' }).Count) { throw 'GitHub sent an unexpected file list.' }
+    @{ Commit = $c.sha; Date = ([datetime]$c.commit.committer.date).ToLocalTime().ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture); What = ("$($c.commit.message)" -split "`n")[0].Trim(); Files = $files }
+}
+
+# downloads and checks everything first, keeps the old files in backups, then swaps; any failure puts the old files back
+function Install-Update($dir, $raw, $update, $sync) {
+    $new = [ordered]@{}
+    foreach ($f in @($update.Files | Sort-Object { $_.Path -eq 'skin-studio.ps1' })) {   # the app itself last
+        $b = Get-Web "$raw/$($update.Commit)/$([uri]::EscapeUriString($f.Path))"
+        if ((Get-BlobSha $b) -ne $f.Sha) { throw "$($f.Path) arrived damaged. Nothing was changed." }
+        if ($f.Path -match '\.(ps1|bat)$') { $b = Set-LineEnds $b "`r`n" }
+        if ($f.Path -like '*.ps1') {
+            $err = $null; $tok = $null; [void][Management.Automation.Language.Parser]::ParseInput([Text.Encoding]::UTF8.GetString($b), [ref]$tok, [ref]$err)
+            if ($err) { throw "The new $($f.Path) has errors, so it was not installed." }
+        }
+        $new[$f.Path] = $b
+    }
+    $bk = Join-Path $dir "backups\before update $(Get-Date -Format 'yyyyMMdd-HHmmss')"; [void][IO.Directory]::CreateDirectory($bk)
+    $done = [Collections.Generic.List[string]]::new()
+    if ($sync) { $sync.Swapping = $true }
+    try {
+        foreach ($p in $new.Keys) {
+            $to = Join-Path $dir $p; $old = Join-Path $bk $p
+            if ([IO.File]::Exists($to)) { [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($old)); [IO.File]::Copy($to, $old, $true) }
+            [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($to)); $done.Add($p); [IO.File]::WriteAllBytes($to, $new[$p])
+        }
+    } catch {
+        $why = $_.Exception.GetBaseException().Message
+        foreach ($p in $done) { $to = Join-Path $dir $p; $old = Join-Path $bk $p; try { if ([IO.File]::Exists($old)) { [IO.File]::Copy($old, $to, $true) } else { [IO.File]::Delete($to) } } catch {} }
+        throw "Could not replace the files, so the old version is back. $why"
+    } finally { if ($sync) { $sync.Swapping = $false } }
+}
+
+# settings.txt: line 1 = Skins folder (may be empty), then 'auto-update: off' if you turned it off
+function Test-AutoUpdate { -not ([IO.File]::Exists($settingsFile) -and @([IO.File]::ReadAllLines($settingsFile)) -contains 'auto-update: off') }
+function Save-Settings($folder, [bool]$auto) { [IO.File]::WriteAllLines($settingsFile, [string[]]@(@("$folder") + @(if (-not $auto) { 'auto-update: off' })), [Text.UTF8Encoding]::new($true)) }
+function Set-AutoUpdate([bool]$on) {
+    $folder = if ([IO.File]::Exists($settingsFile)) { @([IO.File]::ReadAllLines($settingsFile))[0] }
+    if ($folder -eq 'auto-update: off') { $folder = '' }
+    Save-Settings $folder $on
+}
+
 # ---------- AI theme (logic) ----------
 
 $AI_SYSTEM = @'
@@ -322,6 +644,19 @@ if ($SelfTest) {
     Assert ($script:ini.IndexOf('Author: me') -lt $script:ini.IndexOf('[Colours]')) 'key stays in its section'
     Assert ($script:ini.Contains('[Fonts]')) 'new section'
 
+    Assert ((Get-ManiaLayout 4) -eq '1221' -and (Get-ManiaLayout 7) -eq '121S121' -and (Get-ManiaLayout 18).Length -eq 18 -and (Get-ManiaLayout 8 1) -eq 'S121S121' -and (Get-ManiaLayout 16 1) -eq 'S121S121121S121S') 'mania column types'
+    foreach ($k in $MANIA_KEYS) { Assert ((Get-ManiaLayout $k).Length -eq $k) "mania layout ${k}K" }
+    $was = $script:ini
+    $script:ini = [Collections.Generic.List[string]]::new([string[]]@('[General]', 'Name: M', '[Mania]', 'Keys: 4', 'NoteImage0: Bar\a // x', 'NoteImage1: Bar\b', 'NoteImage0H: Bar\a', 'StageHint: Bar\h', '', '[Mania]', 'Keys: 7', 'NoteImage0: Bar\c', '[Fonts]', 'ScorePrefix: score'))
+    Assert ((Read-ManiaIni $script:ini)[4]['NoteImage0'] -eq 'Bar\a' -and (Read-ManiaIni $script:ini)[7]['NoteImage0'] -eq 'Bar\c') 'mania sections per key count'
+    Set-ManiaIni 4 'HitPosition' '450'; Set-ManiaIni 5 'HitPosition' '460'; Set-ManiaIni 9 'HitPosition' ''
+    $x = Read-ManiaIni $script:ini; Assert ($x[4]['HitPosition'] -eq '450' -and $x[5]['HitPosition'] -eq '460' -and -not $x[7].ContainsKey('HitPosition') -and -not $x.ContainsKey(9)) 'mania setting goes to its key count'
+    $script:maniaK = 4; $f = @{ K = 'ColumnWidth'; Add = 0 }; Set-ManiaField $f '45'; Assert ((Get-ManiaField $f) -eq '45,45,45,45') 'one number fills all columns'
+    $f = @{ K = 'Colour#' }; Set-ManiaField $f '1,2,3'; Assert ((Get-ManiaField $f) -eq '1,2,3' -and (Read-ManiaIni $script:ini)[4]['Colour4'] -eq '1,2,3') 'colour for all columns'
+    $script:over['mania-note1'] = @{ Files = @(); Label = 'test' }; $x = Read-ManiaIni (Get-BuildIni)
+    Assert (-not $x[4].ContainsKey('NoteImage0') -and -not $x[7].ContainsKey('NoteImage0') -and $x[4]['NoteImage1'] -eq 'Bar\b' -and $x[4]['NoteImage0H'] -eq 'Bar\a') 'changed element drops only its own [Mania] lines'
+    $script:over.Clear(); $script:ini = $was
+
     $t = Join-Path $env:TEMP "skin-studio-test-$PID"; $base = Join-Path $t 'base [x] #1'; $out = Join-Path $t 'out'
     [void][IO.Directory]::CreateDirectory($base)
     'snd' | Set-Content -LiteralPath (Join-Path $base 'normal-hitclap.ogg')
@@ -344,10 +679,40 @@ if ($SelfTest) {
     Assert ([IO.File]::Exists((Join-Path $out 'normal-hitclap.ogg'))) 'base files copied'
     Assert (-not [IO.File]::Exists((Join-Path $out 'hit300-0.png'))) 'animated frames removed'
     Assert ((Get-Content -LiteralPath (Join-Path $out 'skin.ini')) -contains 'Author: me') 'skin.ini written'
+    # a skin whose [Mania] section points into a subfolder
+    $script:over.Clear(); $m = Join-Path $t 'mania skin'; [void][IO.Directory]::CreateDirectory("$m\Bar")
+    foreach ($n in 'Bar\a-0.png', 'Bar\a-1.png', 'Bar\b.png', 'Bar\b@2x.png', 'mania-hit300.png', 'cursor.png') { $n | Set-Content -LiteralPath (Join-Path $m $n) }
+    'old' | Set-Content -LiteralPath (Join-Path $base 'mania-hit50.png'); 'secret' | Set-Content -LiteralPath (Join-Path $t 'out.png')
+    '[General]', 'Version: 2.5', '[Mania]', 'Keys: 4', 'NoteImage0: Bar\a', 'NoteImage1: Bar\b', 'HitPosition: 444', 'StageHint: ..\out' | Set-Content -LiteralPath (Join-Path $m 'skin.ini')
+    Assert ((@(Find-Element $m 'mania-note1') | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ',' -eq 'a-0.png,a-1.png') 'mania element through skin.ini'
+    Assert (-not @(Find-Element $m 'mania-stage-hint').Count) 'mania path outside the skin ignored'
+    Assert ((@(ConvertTo-ManiaNames 'mania-note1' @(Find-Element $m 'mania-note1')) | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ',' -eq 'mania-note1-0.png,mania-note1-1.png') 'mania files get standard names'
+    Assert ((@(ConvertTo-ManiaNames 'mania-note2' @(Find-Element $m 'mania-note2')) | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ',' -eq 'mania-note2@2x.png,mania-note2.png') 'mania @2x names'
+    $d = New-WorkDir; Copy-ManiaSet $m $d; $script:maniaFrom = @{ Dir = $d; Src = $m; Name = 'm' }; Set-ManiaLines (Get-ManiaLines ([IO.File]::ReadAllLines("$d\skin.ini")))
+    $script:over['mania-note2'] = @{ Files = @(ConvertTo-ManiaNames 'mania-note2' @(Find-Element $m 'mania-note2')); Label = 'test' }
+    $out2 = Join-Path $t 'out2'; Build-Skin $out2; $x = (Read-ManiaIni ([IO.File]::ReadAllLines("$out2\skin.ini")))[4]
+    Assert ([IO.File]::Exists("$out2\Bar\a-1.png") -and [IO.File]::Exists("$out2\mania-hit300.png") -and [IO.File]::Exists("$out2\mania-note2.png") -and -not [IO.File]::Exists("$out2\mania-hit50.png")) 'whole mania look copied, base mania files gone'
+    Assert ($x['NoteImage0'] -eq 'Bar\a' -and $x['HitPosition'] -eq '444' -and -not $x.ContainsKey('NoteImage1') -and (Get-Ini 'Author') -eq 'me') 'mania settings copied, the rest of skin.ini kept'
     $px = [byte[]](200, 100, 50, 128); [Px]::Mul($px, 255, 255, 255); Assert (($px -join ',') -eq '200,100,50,128') 'white combo colour changes nothing'
     [Px]::Mul($px, 0, 255, 51); Assert (($px -join ',') -eq '40,100,0,128') 'combo colour multiplies'
     $g = New-Glyph '7' 'Segoe UI Black' 64 ([Windows.Media.Colors]::White) ([Windows.Media.Colors]::Black)
     Assert ($g.PixelWidth -gt 20 -and $g.PixelHeight -gt 40) 'number glyph renders'
+    Assert ((Get-BlobSha ([byte[]]@())) -eq 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391') 'git fingerprint'
+    $u = Join-Path $t 'app'; [void][IO.Directory]::CreateDirectory("$u\docs"); $lf = [Text.Encoding]::UTF8.GetBytes("'new'`n'b'`n"); $doc = [Text.Encoding]::UTF8.GetBytes("# new`n"); $same = [Text.Encoding]::UTF8.GetBytes("a`nb`n")
+    [IO.File]::WriteAllText("$u\skin-studio.ps1", "'old'`r`n"); [IO.File]::WriteAllText("$u\docs\A.md", '# old'); [IO.File]::WriteAllText("$u\same.bat", "a`r`nb`r`n")
+    $entries = foreach ($x in @('skin-studio.ps1', $lf), @('docs/A.md', $doc), @('docs/B.md', $doc), @('same.bat', $same), @('tools/x.ps1', $doc), @('.gitignore', $doc), @('../evil.ps1', $doc)) { "{`"path`":`"$($x[0])`",`"type`":`"blob`",`"sha`":`"$(Get-BlobSha $x[1])`"}" }
+    $script:web = @{ 'api/commits/main' = [Text.Encoding]::UTF8.GetBytes('{"sha":"abc","commit":{"message":"Title\nmore","committer":{"date":"2026-01-02T12:00:00Z"}}}'); 'api/git/trees/abc?recursive=1' = [Text.Encoding]::UTF8.GetBytes("{`"tree`":[$($entries -join ',')]}")
+        'raw/abc/skin-studio.ps1' = $lf; 'raw/abc/docs/A.md' = $doc; 'raw/abc/docs/B.md' = [byte[]](1, 2) }
+    function Get-Web($url) { , $script:web[$url] }
+    $upd = Find-Update $u 'api'; Assert ((@($upd.Files | ForEach-Object { $_.Path }) -join ' ') -eq 'skin-studio.ps1 docs/A.md docs/B.md' -and $upd.What -eq 'Title') 'update: finds changed files only, inside the app folder'
+    $bad = ''; try { Install-Update $u 'raw' $upd } catch { $bad = "$_" }; Assert ($bad -like '*damaged*' -and [IO.File]::ReadAllText("$u\skin-studio.ps1") -eq "'old'`r`n" -and -not [IO.File]::Exists("$u\docs\B.md")) 'update: damaged download changes nothing'
+    $script:web['raw/abc/docs/B.md'] = $doc
+    $lock = [IO.File]::Open("$u\skin-studio.ps1", 'Open', 'Read', 'Read'); $bad = ''; try { Install-Update $u 'raw' $upd } catch { $bad = "$_" } finally { $lock.Dispose() }
+    Assert ($bad -like '*old version is back*' -and [IO.File]::ReadAllText("$u\docs\A.md") -eq '# old' -and -not [IO.File]::Exists("$u\docs\B.md")) 'update: rolled back when a file is in use'
+    Install-Update $u 'raw' $upd; Assert ([IO.File]::ReadAllText("$u\skin-studio.ps1") -eq "'new'`r`n'b'`r`n" -and -not @((Find-Update $u 'api').Files).Count) 'update: installed, then up to date'
+    Assert (@([IO.Directory]::GetFiles("$u\backups", 'skin-studio.ps1', 'AllDirectories') | Where-Object { [IO.File]::ReadAllText($_) -eq "'old'`r`n" }).Count -gt 0) 'update: old version kept in backups'
+    $settingsFile = Join-Path $t 'settings.txt'; Assert (Test-AutoUpdate) 'auto update is on by default'
+    Save-Settings 'D:\Skins' $true; Set-AutoUpdate $false; Assert (-not (Test-AutoUpdate) -and @([IO.File]::ReadAllLines($settingsFile))[0] -eq 'D:\Skins') 'auto update off keeps the folder'; Set-AutoUpdate $true; Assert (Test-AutoUpdate) 'auto update on again'
     Remove-Item -LiteralPath $t -Recurse -Force
     'SELFTEST OK'
     return
@@ -666,6 +1031,18 @@ $xaml = @'
            ToolTip="Our other free app: search and download beatmaps straight into osu! (opens its GitHub page)">
     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8A7;" FontSize="13"/><TextBlock Text="Check out Beatmap Browser"/></StackPanel>
    </Button>
+   <Button x:Name="UpdBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="12,7" Margin="8,0,0,0" VerticalAlignment="Center" ToolTip="Check GitHub for a newer version, and choose if skin studio updates itself">
+    <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE895;" FontSize="13"/><TextBlock x:Name="UpdLabel" Text="Update"/></StackPanel>
+   </Button>
+   <Popup x:Name="UpdPopup" PlacementTarget="{Binding ElementName=UpdBtn}" Placement="Bottom" VerticalOffset="6" StaysOpen="False" AllowsTransparency="True">
+    <Border Background="#26212E" BorderBrush="#4A4058" BorderThickness="1" CornerRadius="10" Padding="16" Width="350" TextElement.Foreground="#F2EEF6">
+     <StackPanel>
+      <TextBlock x:Name="UpdText" TextWrapping="Wrap" FontSize="13" Foreground="#F2EEF6"/>
+      <Button x:Name="UpdGo" Margin="0,12,0,0" HorizontalAlignment="Left" Visibility="Collapsed"/>
+      <CheckBox x:Name="UpdAuto" Margin="0,14,0,0" Content="Update automatically when skin studio starts" ToolTip="Downloads changed files from github.com/FirdausYudha/Osu-Skin-Studio. Your skins and settings are not touched, and the old version is kept in the backups folder."/>
+     </StackPanel>
+    </Border>
+   </Popup>
    <Button x:Name="ModuleBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="12,7" Margin="18,0,0,0" VerticalAlignment="Center"
            ToolTip="Step-by-step guide: sizes and how to make every skin part from scratch (opens in your browser)">
     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE82D;" FontSize="13"/><TextBlock Text="Module"/></StackPanel>
@@ -928,7 +1305,7 @@ function Select-Color($s) {
 }
 
 function Update-Count {
-    $n = $script:over.Count
+    $n = $script:over.Count + [int][bool]$script:maniaFrom
     $Status.Text = if ($n) { "$n element(s) changed. Save as a new skin, overwrite the base, or export .osk." } else { 'No changes yet.' }
 }
 
@@ -1067,7 +1444,13 @@ function Add-CircleShortcut {
 function Show-Category {
     $ElemList.Children.Clear()
     if ($script:cat -eq 'Circles') { Add-CircleShortcut }
+    if ($script:cat -eq 'Mania') { Add-ManiaHead }
     [void]$ElemList.Children.Add((New-TileGrid $CATALOG[$script:cat]))
+    if ($script:cat -ne 'Mania') { return }
+    $h = New-Text 'Hitsounds osu!mania plays' 13 '#CFC8D8' 'SemiBold'; $h.Margin = [Windows.Thickness]::new(2, 8, 0, 4)
+    $n = New-Text 'The same files as in Hitsounds, so a change here also changes osu!. Notes and the start of hold notes play them. Sliderslide only sounds on maps converted from osu!.' 11 '#8F86A0'
+    $n.TextWrapping = 'Wrap'; $n.Margin = [Windows.Thickness]::new(2, 0, 0, 10)
+    [void]$ElemList.Children.Add($h); [void]$ElemList.Children.Add($n); [void]$ElemList.Children.Add((New-TileGrid $MANIA_SOUNDS))
 }
 
 function Show-Candidates {
@@ -1078,6 +1461,7 @@ function Show-Candidates {
     $SelTitle.Text = $k
     $ImportBtn.IsEnabled = $true
     $ResetBtn.IsEnabled = $script:over.ContainsKey($k)
+    if ($maniaKeys.Contains("$k")) { $t = New-Text (Get-ManiaHint $k) 11 '#A79FB3'; $t.TextWrapping = 'Wrap'; $t.Margin = [Windows.Thickness]::new(2, 0, 2, 10); [void]$CandList.Children.Add($t) }
     # first choice for every element: None (blank image / silent sound, so osu! shows or plays nothing)
     $card = [Windows.Controls.Border]::new(); $card.Style = $win.Resources['Tile']; $card.Cursor = 'Arrow'
     $card.Padding = [Windows.Thickness]::new(8); $card.Margin = [Windows.Thickness]::new(0, 0, 0, 8)
@@ -1098,7 +1482,7 @@ function Show-Candidates {
     $card.Child = $row
     [void]$CandList.Children.Add($card)
 
-    $any = $false; $cq = $CandSearch.Text.Trim().ToLowerInvariant()
+    $any = $false; $cq = $CandSearch.Text.Trim().ToLowerInvariant(); $isImage = -not (Test-Sound $k)
     foreach ($d in $script:skinDirs) {
         if ($cq -and -not $d.Name.ToLowerInvariant().Contains($cq)) { continue }
         $files = @(Find-Element $d.FullName $k)
@@ -1111,11 +1495,11 @@ function Show-Candidates {
         [Windows.Controls.DockPanel]::SetDock($pv, 'Left'); [void]$row.Children.Add($pv)
         $use = [Windows.Controls.Button]::new(); $use.Content = 'Use'; $use.Padding = [Windows.Thickness]::new(14, 6, 14, 6)
         $use.Tag = @{ Files = $files; Label = "from $($d.Name)"; Dir = $d.FullName }; $use.ToolTip = "Use $k from this skin"
-        $use.Add_Click({ param($s) if ($s.Tag.Dir -eq $script:baseDir) { Reset-Selected } else { Set-Override $script:selKey $s.Tag.Files $s.Tag.Label } })
+        $use.Add_Click({ param($s) if ($s.Tag.Dir -eq (Get-SourceDir $script:selKey)) { Reset-Selected } else { Set-Override $script:selKey $s.Tag.Files $s.Tag.Label } })
         [Windows.Controls.DockPanel]::SetDock($use, 'Right'); [void]$row.Children.Add($use)
         $all = [Windows.Controls.Button]::new(); $all.Content = 'All'; $all.Style = $win.Resources['Ghost']
         $all.Padding = [Windows.Thickness]::new(12, 6, 12, 6); $all.Margin = [Windows.Thickness]::new(0, 0, 6, 0)
-        $all.Tag = $d; $all.ToolTip = "Use every $($script:cat) element this skin has, not just this one"
+        $all.Tag = $d; $all.ToolTip = if ($script:cat -eq 'Mania') { if ($isImage) { "Use this skin's whole mania look: every image and its [Mania] settings for each key count" } else { 'Use every mania hitsound this skin has' } } else { "Use every $($script:cat) element this skin has, not just this one" }
         $all.Add_Click({ param($s) Use-Group $s.Tag })
         [Windows.Controls.DockPanel]::SetDock($all, 'Right'); [void]$row.Children.Add($all)
         $isBase = $d.FullName -eq $script:baseDir
@@ -1126,7 +1510,6 @@ function Show-Candidates {
         [void]$CandList.Children.Add($card)
     }
     if (-not $any) { $t = New-Text $(if ($cq) { "No skin named like '$($CandSearch.Text.Trim())' has this one. Clear the search to see all." } else { 'None of your skins has this one. Import your own, or choose None above.' }) 12 '#A79FB3'; $t.TextWrapping = 'Wrap'; [void]$CandList.Children.Add($t) }
-    $isImage = -not (Test-Sound $k)
     $TintTarget.Text = if ($isImage) { "Recolors: $k" } else { 'Select an image element in Elements first.' }
 }
 
@@ -1168,7 +1551,7 @@ function Show-MultiCandidates {
                 param($s)
                 if ($s.Tag -eq 'none') { foreach ($k in @($script:selKeys)) { Set-Override $k (New-EmptyElement $k) 'None (hidden)' -Quiet }; $msg = "Set $($script:selKeys.Count) elements to None." }
                 else {
-                    foreach ($h in $s.Tag.Have) { if ($s.Tag.Dir -eq $script:baseDir) { [void]$script:over.Remove($h.K) } else { Set-Override $h.K $h.F "from $($s.Tag.Skin)" -Quiet } }
+                    foreach ($h in $s.Tag.Have) { if ($s.Tag.Dir -eq (Get-SourceDir $h.K)) { [void]$script:over.Remove($h.K) } else { Set-Override $h.K $h.F "from $($s.Tag.Skin)" -Quiet } }
                     $msg = "Took $(@($s.Tag.Have).Count) of $($script:selKeys.Count) selected elements from $($s.Tag.Skin)."
                 }
                 Update-All; $Status.Text = $msg
@@ -1228,6 +1611,7 @@ function Show-Missing {
     foreach ($g in $CATALOG.Keys) {
         if ($g -in 'Taiko & nightcore', 'Menu sounds') { continue }   # rarely skinned; osu!'s defaults are fine there
         $missing = @($CATALOG[$g] | Where-Object { -not @(Get-Current $_).Count })
+        if ($g -eq 'Mania') { if ($missing.Count -eq $maniaKeys.Count) { continue }; $missing = @($missing | Where-Object { $_ -notlike 'mania-note?T' }) }   # no mania at all is fine, and osu! makes missing hold ends from the start
         $sdOnly = @(if ($g -notin $SOUND_GROUPS) {
                 $CATALOG[$g] | Where-Object { $f = @(Get-Current $_); $f.Count -and -not ($f -like '*@2x.png') }
             })
@@ -1252,14 +1636,16 @@ function Update-All {
 
 # -Quiet skips the redraw, for generators that change many elements at once
 function Set-Override($key, $files, $label, [switch]$Quiet) {
+    if ($maniaKeys.Contains("$key")) { $files = ConvertTo-ManiaNames $key $files }
     $script:over[$key] = @{ Files = @($files); Label = $label }
     if (-not $Quiet) { Update-All }
 }
 
 # take every element of the current group that this skin has (e.g. all hitsounds from one skin)
 function Use-Group($skin) {
+    if ($script:cat -eq 'Mania' -and -not (Test-Sound $script:selKey)) { Use-ManiaSet $skin; return }
     $n = 0
-    foreach ($k in $CATALOG[$script:cat]) {
+    foreach ($k in $(if ($script:cat -eq 'Mania') { $MANIA_SOUNDS } else { $CATALOG[$script:cat] })) {
         $files = @(Find-Element $skin.FullName $k)
         if (-not $files.Count) { continue }
         if ($skin.FullName -eq $script:baseDir) { [void]$script:over.Remove($k) } else { Set-Override $k $files "from $($skin.Name)" -Quiet }
@@ -1271,7 +1657,7 @@ function Use-Group($skin) {
 
 # blank base plus generated cursor, trail, hit circles and numbers, so a new skin starts complete
 function Use-StarterTemplate {
-    $script:over.Clear()
+    $script:over.Clear(); $script:maniaFrom = $null
     Set-Base $null
     Invoke-CursorGen; Invoke-CircleGen; Invoke-NumberGen
     Set-Ini 'General' 'Name' 'My Skin'; Update-IniForm
@@ -1356,6 +1742,9 @@ function Set-Base($dir) {
     }
     $script:baseDir = $dir
     Read-Ini $dir
+    $script:maniaInis = @{}; $script:mPics = @{}
+    if ($script:maniaFrom -and $script:maniaFrom.Src -eq $dir) { $script:maniaFrom = $null }
+    if ($script:maniaFrom) { Set-ManiaLines (Get-ManiaLines ([IO.File]::ReadAllLines((Join-Path $script:maniaFrom.Dir 'skin.ini')))) }   # a look you took stays, like other changes
     Update-IniForm
     $NewName.Text = if ($dir) { "$([IO.Path]::GetFileName($dir)) (custom)" } else { 'My Skin' }
     Update-Count
@@ -1856,6 +2245,7 @@ function Get-GAssets {
 
 function Start-Game {
     if ($script:g) { return }
+    if ((Get-ViewGroup) -eq 'Mania') { Start-ManiaGame; return }
     Set-GPace $PaceSlider.Value
     Stop-PreviewAnim; $Preview.Children.Clear(); $script:apScale = $null
     $sk = $script:selKey; $grp = Get-ViewGroup
@@ -2007,6 +2397,7 @@ function Judge-GHead($o, $now, $res) {
 
 function Press-Game($src) {
     $g = $script:g
+    if ($g -and $g.Mania) { if ($src -in 'L', 'R') { $c = Get-ManiaMouseColumn; if ($c -ge 0) { if ($g.Mouse -ge 0) { Release-Mania $g.Mouse }; $g.Mouse = $c; Press-Mania $c } }; return }
     if (-not $g -or -not $g.Held.Add($src)) { return }
     $now = $g.Sw.Elapsed.TotalMilliseconds
     $m = [Windows.Input.Mouse]::GetPosition($Preview)
@@ -2020,7 +2411,7 @@ function Press-Game($src) {
     Judge-GHead $o $now $res
 }
 
-function Release-Game($src) { if ($script:g) { [void]$script:g.Held.Remove($src) } }
+function Release-Game($src) { if ($script:g -and $script:g.Mania) { if ($script:g.Mouse -ge 0) { Release-Mania $script:g.Mouse; $script:g.Mouse = -1 } } elseif ($script:g) { [void]$script:g.Held.Remove($src) } }
 
 # moves one object along; $true when it's finished and can go
 function Update-GObject($o, $now) {
@@ -2069,9 +2460,9 @@ function Update-GObject($o, $now) {
 }
 
 # score digits from the skin, or plain text when it has none
-function New-GScore($text, $x, $y, [switch]$Right, [switch]$Bottom) {
-    $g = $script:g; $k = 0.42; $map = @{ '.' = 'score-dot'; '%' = 'score-percent'; 'x' = 'score-x' }
-    $glyphs = @(foreach ($ch in $text.ToCharArray()) { $n = if ($map.ContainsKey([string]$ch)) { $map[[string]$ch] } else { "score-$ch" }; $g.Img[$n] })
+function New-GScore($text, $x, $y, [switch]$Right, [switch]$Bottom, $k = 0.42, $imgs = $script:g.Img) {
+    $map = @{ '.' = 'score-dot'; '%' = 'score-percent'; 'x' = 'score-x' }
+    $glyphs = @(foreach ($ch in $text.ToCharArray()) { $n = if ($map.ContainsKey([string]$ch)) { $map[[string]$ch] } else { "score-$ch" }; $imgs[$n] })
     if (@($glyphs | Where-Object { -not $_ }).Count) {
         $t = New-Text $text 12 '#F2EEF6' 'SemiBold'; $t.Measure([Windows.Size]::new([double]::PositiveInfinity, [double]::PositiveInfinity))
         [Windows.Controls.Canvas]::SetLeft($t, $(if ($Right) { $x - $t.DesiredSize.Width } else { $x }))
@@ -2123,6 +2514,7 @@ function Update-GCursor($now) {
 # one frame (about 60 per second, only while the mouse is over the preview)
 function Step-Game {
     $g = $script:g; if (-not $g) { return }
+    if ($g.Mania) { Step-Mania; return }
     $now = $g.Sw.Elapsed.TotalMilliseconds
     if ($now - $g.LastStep -lt 15) { return }   # at most ~60 frames a second, even on 144 / 240 Hz screens
     $g.LastStep = $now
@@ -2143,6 +2535,390 @@ function Step-Game {
     Update-GCursor $now
 }
 
+# ---------- osu!mania (UI) ----------
+
+# top of the Mania group: key count, where the look comes from, and the stage settings of that key count
+function Add-ManiaHead {
+    $head = [Windows.Controls.StackPanel]::new(); $head.Margin = [Windows.Thickness]::new(2, 0, 0, 10)
+    $row = [Windows.Controls.WrapPanel]::new()
+    $lbl = New-Text 'Key count' 12 '#A79FB3'; $lbl.Margin = [Windows.Thickness]::new(0, 0, 10, 8); $lbl.VerticalAlignment = 'Center'; [void]$row.Children.Add($lbl)
+    foreach ($k in $MANIA_KEYS) {
+        $rb = [Windows.Controls.RadioButton]::new(); $rb.GroupName = 'maniaKeys'; $rb.Content = "${k}K"; $rb.Tag = $k; $rb.IsChecked = $k -eq $script:maniaK
+        $rb.Add_Checked({ param($s) $script:maniaK = [int]$s.Tag; Show-List; if ($script:selKey) { Show-Candidates }; Update-Preview })
+        [void]$row.Children.Add($rb)
+    }
+    [void]$head.Children.Add($row)
+    $hint = New-Text "Changed notes, keys and stage parts apply to every key count. The key count picks what the preview shows and which settings you edit. To take a skin's complete mania look with its settings, click any part, then All next to that skin." 11 '#8F86A0'
+    $hint.TextWrapping = 'Wrap'; $hint.Margin = [Windows.Thickness]::new(0, 0, 0, 10); [void]$head.Children.Add($hint)
+
+    $row = [Windows.Controls.WrapPanel]::new()
+    $b = [Windows.Controls.Button]::new(); $b.Style = $win.Resources['Ghost']; $b.Padding = [Windows.Thickness]::new(14, 8, 14, 8)
+    $b.Content = "$(if ($script:maniaOpen) { 'Hide' } else { 'Show' }) stage settings for $($script:maniaK)K"
+    $b.Add_Click({ $script:maniaOpen = -not $script:maniaOpen; Show-List })
+    [void]$row.Children.Add($b)
+    $md = [Windows.Controls.Button]::new(); $md.Style = $win.Resources['Ghost']; $md.Padding = [Windows.Thickness]::new(14, 8, 14, 8); $md.Margin = [Windows.Thickness]::new(8, 0, 0, 0)
+    $md.Content = 'Mania module'; $md.ToolTip = 'Step-by-step guide to every osu!mania part, hitsound and setting'
+    $md.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Skin-Studio/blob/main/docs/MODULE-MANIA.md' })
+    [void]$row.Children.Add($md)
+    if ($script:maniaFrom) {
+        $t = New-Text "Mania look from $($script:maniaFrom.Name)" 12 '#FF85BC'; $t.VerticalAlignment = 'Center'; $t.Margin = [Windows.Thickness]::new(14, 0, 10, 0)
+        $u = [Windows.Controls.Button]::new(); $u.Style = $win.Resources['Ghost']; $u.Padding = [Windows.Thickness]::new(12, 8, 12, 8); $u.Content = 'Undo'; $u.ToolTip = "Back to the base skin's own mania look and settings"
+        $u.Add_Click({ Undo-ManiaSet; Update-All; $Status.Text = "Back to the base skin's own mania look." })
+        [void]$row.Children.Add($t); [void]$row.Children.Add($u)
+    }
+    [void]$head.Children.Add($row)
+    if ($script:maniaOpen) { Add-ManiaForm $head }
+    [void]$ElemList.Children.Add($head)
+}
+
+function Add-ManiaForm($panel) {
+    $grid = [Windows.Controls.WrapPanel]::new(); $grid.Margin = [Windows.Thickness]::new(0, 10, 0, 0)
+    foreach ($f in $MANIA_FIELDS) {
+        $cell = [Windows.Controls.StackPanel]::new(); $cell.Orientation = 'Horizontal'; $cell.Margin = [Windows.Thickness]::new(0, 0, 12, 8); $cell.ToolTip = $f.H
+        $lbl = New-Text $f.L 12 '#E6E0EC'; $lbl.Width = 128; $lbl.VerticalAlignment = 'Center'
+        $box = [Windows.Controls.TextBox]::new(); $box.Width = 112; $box.Text = Get-ManiaField $f; $box.Tag = $f.D; $box.DataContext = $f
+        [Windows.Automation.AutomationProperties]::SetName($box, $f.L)
+        $box.Add_TextChanged({ param($s) Set-ManiaField $s.DataContext $s.Text.Trim(); Update-Preview })
+        [void]$cell.Children.Add($lbl); [void]$cell.Children.Add($box)
+        $sw = [Windows.Controls.Border]::new(); $sw.Width = 26; $sw.Height = 26; $sw.Margin = [Windows.Thickness]::new(8, 0, 0, 0)
+        if ($f.Color) {
+            $sw.Style = $win.Resources['Swatch']; $sw.Width = 26; $sw.Height = 26; $sw.DataContext = $box
+            $c = Get-ManiaColor @{ x = $box.Text } 'x' $f.D; Set-Swatch $sw ('#{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B)
+            $sw.Add_MouseLeftButtonUp({
+                    param($s)
+                    if (-not (Select-Color $s)) { return }
+                    $c = Get-Col $s; $old = @($s.DataContext.Text -split '\s*,\s*')
+                    $s.DataContext.Text = "$($c.R),$($c.G),$($c.B)$(if ($old.Count -gt 3) { ",$($old[3])" })"   # keeps the transparency
+                })
+        }
+        [void]$cell.Children.Add($sw); [void]$grid.Children.Add($cell)
+    }
+    [void]$panel.Children.Add($grid)
+}
+
+function Undo-ManiaSet {
+    if (-not $script:maniaFrom) { return }
+    $script:maniaFrom = $null
+    $p = if ($script:baseDir) { Join-Path $script:baseDir 'skin.ini' }
+    Set-ManiaLines $(if ($p -and [IO.File]::Exists($p)) { Get-ManiaLines ([IO.File]::ReadAllLines($p)) })
+}
+
+# one skin's complete mania look: every image, wherever its skin.ini points, plus its settings for each key count
+function Use-ManiaSet($skin) {
+    foreach ($k in $CATALOG['Mania']) { [void]$script:over.Remove($k) }
+    if ($skin.FullName -eq $script:baseDir) { Undo-ManiaSet; Update-All; $Status.Text = "Using $($skin.Name)'s own mania look."; return }
+    $dir = New-WorkDir; Copy-ManiaSet $skin.FullName $dir
+    $script:maniaFrom = @{ Dir = $dir; Src = $skin.FullName; Name = $skin.Name }
+    Set-ManiaLines (Get-ManiaLines ([IO.File]::ReadAllLines((Join-Path $dir 'skin.ini'))))
+    Update-All
+    $n = @((Get-DirMania $dir).Keys).Count
+    $msg = "Took the whole mania look from $($skin.Name): images and $(if ($n) { "settings for $n key count(s)" } else { 'no settings (it has none)' })."
+    $v = 0.0; if ([double]::TryParse((Get-Ini 'Version'), 'Float', [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -and $v -lt 2.5) { $msg += " Set Version to 2.5 or higher in the skin.ini tab: this skin uses $v and some mania settings need 2.5." }
+    $Status.Text = $msg
+}
+
+# ---------- osu!mania preview ----------
+# sizes follow osu!: the field is 480 units high, skin pixels are 0.625 units, the preview shows the full height
+$MU = 190 / 480
+
+# an element's picture for one column: Bmp = $null when it's hidden, nothing when the skin doesn't have it
+function Get-ManiaImage($key, [int]$col = -1, [switch]$Best) {
+    $files = @(Get-Current $key $col); if (-not $files.Count) { return }
+    $fr = @(Get-Frames $files $key); if ($fr.Count) { $files = $fr }
+    $f = if ($Best) { Get-Thumb $files } else { $files[0] }
+    if (-not $script:mPics.ContainsKey($f)) {
+        $b = Read-Bitmap $f
+        $script:mPics[$f] = if ($b.PixelWidth -le 2 -and $b.PixelHeight -le 2) { @{ Bmp = $null } } else { @{ Bmp = $b; Scale = $(if ($f -like '*@2x.png') { 0.5 } else { 1 }) } }
+    }
+    $script:mPics[$f]
+}
+
+# light images are added onto the background: premultiplied colour with no alpha does exactly that
+function Get-Additive($img, $tint) {
+    if (-not $img -or -not $img.Bmp) { return $img }
+    $b = if ($tint) { Get-Tinted $img.Bmp $tint -Multiply } else { $img.Bmp }
+    $b = [Windows.Media.Imaging.FormatConvertedBitmap]::new($b, [Windows.Media.PixelFormats]::Pbgra32, $null, 0)
+    $stride = $b.PixelWidth * 4; $px = [byte[]]::new($stride * $b.PixelHeight); $b.CopyPixels($px, $stride, 0)
+    [Px]::NoAlpha($px)
+    @{ Bmp = [Windows.Media.Imaging.BitmapSource]::Create($b.PixelWidth, $b.PixelHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32, $null, $px, $stride); Scale = $img.Scale }
+}
+
+function Clear-ManiaFx { if ($script:mAssets -and $script:mAssets.Fx) { foreach ($pool in $script:mAssets.Fx.Values) { foreach ($p in $pool) { $p.Dispose() } }; $script:mAssets.Fx = $null } }
+
+# everything the stage needs, loaded once until the skin or the key count changes
+function Get-ManiaAssets {
+    $k = [int]$script:maniaK
+    $sig = "$k|$($script:baseDir)|$(if ($script:maniaFrom) { $script:maniaFrom.Dir })|" + (($script:over.Keys | Sort-Object | ForEach-Object { "$_=$($script:over[$_].Files -join ',')" }) -join ';') + '|' + ($script:ini -join "`n")
+    if ($script:mAssets -and $script:mAssets.Sig -eq $sig) { return $script:mAssets }
+    $ini = (Read-ManiaIni $script:ini)[$k]; if (-not $ini) { $ini = @{} }
+    $one = { param($n, $d) @(Get-ManiaNums $ini $n 1 $d)[0] }
+    $lay = Get-ManiaLayout $k $ini['SpecialStyle']
+    $wid = @(Get-ManiaNums $ini 'ColumnWidth' $k 30); $gap = @(Get-ManiaNums $ini 'ColumnSpacing' $k 0); $line = @(Get-ManiaNums $ini 'ColumnLineWidth' ($k + 1) 2)
+    if ($k -ge 10) { $gap[$k / 2 - 1] += & $one 'StageSeparation' 40 }
+    $gap[$k - 1] = 0
+    $total = 0.0; for ($i = 0; $i -lt $k; $i++) { $total += $wid[$i] + $gap[$i] }
+    $noteW = & $one 'WidthForNoteHeightScale' 0; if ($noteW -le 0) { $noteW = ($wid | Measure-Object -Minimum).Minimum }
+    $v = 0.0; $new = -not [double]::TryParse((Get-Ini 'Version'), 'Float', [Globalization.CultureInfo]::InvariantCulture, [ref]$v) -or $v -ge 2.5
+    if (-not (Get-Ini 'Version')) { $new = $false }
+    $nw = @(Get-ManiaNums $ini 'LightingNWidth' $k 0); $lw = @(Get-ManiaNums $ini 'LightingLWidth' $k 0)
+    $lightN = Get-Additive (Get-ManiaImage 'lightingN' -Best); $lightL = Get-Additive (Get-ManiaImage 'lightingL' -Best); $light = Get-ManiaImage 'mania-stage-light'
+    $x = 150 - $total * $MU / 2; $left = $x; $tints = @{}; $same = @{}
+    # columns of the same type usually share files: load each picture once
+    $load = { param($key, $c) $id = @(Get-Current $key $c) -join '|'; if (-not $id) { return }; if (-not $same.ContainsKey($id)) { $same[$id] = Get-ManiaImage $key $c }; $same[$id] }
+    $cols = @(for ($i = 0; $i -lt $k; $i++) {
+            $t = $lay[$i]; $w = $wid[$i] * $MU
+            $lc = Get-ManiaColor $ini "ColourLight$($i + 1)" '55,255,255'; if (-not $tints.ContainsKey("$lc")) { $tints["$lc"] = Get-Additive $light $lc }
+            $n = & $load "mania-note$t" $i; $h = & $load "mania-note${t}H" $i; $tl = & $load "mania-note${t}T" $i
+            if (-not $h) { $h = $n }
+            @{ T = "$t"; X = $x; W = $w; Note = $n; Head = $h; Body = (& $load "mania-note${t}L" $i); Tail = $(if ($tl) { $tl } else { $h }); Key = (& $load "mania-key$t" $i); KeyD = (& $load "mania-key${t}D" $i)
+                Light = $tints["$lc"]; LightC = $lc; Back = (Get-ManiaColor $ini "Colour$($i + 1)" '0,0,0,255'); Line = $line[$i] * $MU
+                NK = $(if ($nw[$i] -gt 0) { $nw[$i] } else { $wid[$i] }) / 30; LK = $(if ($lw[$i] -gt 0) { $lw[$i] } else { $wid[$i] }) / 30 }
+            $x += $w + $gap[$i] * $MU
+        })
+    $hits = @{}; foreach ($h in '300g', '300', '200', '100', '50', '0') { $hits[$h] = Get-ManiaImage "mania-hit$h" -Best }
+    $digits = @{}; foreach ($d in 0..9) { $digits["score-$d"] = Get-SkinImage "score-$d" }
+    Clear-ManiaFx
+    $script:mAssets = @{ Sig = $sig; K = $k; Cols = $cols; L = $left; W = $total * $MU; NoteW = $noteW * $MU; FlipTail = $new -and $ini['NoteFlipWhenUpsideDownT'] -ne '0'
+        Hit = (& $one 'HitPosition' 402) * $MU; LightY = (& $one 'LightPosition' 413) * $MU; ScoreY = (& $one 'ScorePosition' 300) * $MU; ComboY = (& $one 'ComboPosition' 111) * $MU
+        Under = $ini['KeysUnderNotes'] -eq '1'; Judge = $ini['JudgementLine'] -ne '0'; JudgeC = (Get-ManiaColor $ini 'ColourJudgementLine' '255,255,255'); LineC = (Get-ManiaColor $ini 'ColourColumnLine' '255,255,255,255')
+        Hint = (Get-ManiaImage 'mania-stage-hint'); SideL = (Get-ManiaImage 'mania-stage-left'); SideR = (Get-ManiaImage 'mania-stage-right'); Bottom = (Get-ManiaImage 'mania-stage-bottom')
+        LightN = $lightN; LightL = $lightL; Hits = $hits; Img = $digits; Fx = $null }   # sounds load when you start playing
+    $script:mAssets
+}
+
+# a stretched picture, or a plain rectangle standing in for osu!'s default; nothing when the element is hidden
+function Add-ManiaPart($img, $x, $y, $w, $h, [int]$z, $standIn) {
+    if ($img) { if (-not $img.Bmp) { return }; $e = [Windows.Controls.Image]::new(); $e.Source = $img.Bmp; $e.Stretch = 'Fill' }
+    elseif ($standIn) { $e = [Windows.Shapes.Rectangle]::new(); $e.Fill = $standIn; $e.RadiusX = 1; $e.RadiusY = 1 }
+    else { return }
+    $e.Width = [math]::Max(0.0, $w); $e.Height = [math]::Max(0.0, $h)
+    [Windows.Controls.Canvas]::SetLeft($e, $x); [Windows.Controls.Canvas]::SetTop($e, $y); [Windows.Controls.Panel]::SetZIndex($e, $z); [void]$Preview.Children.Add($e); $e
+}
+
+function Get-ManiaHeight($img) { $img.Bmp.PixelHeight * $img.Scale * 0.625 * $MU }
+
+# draws the empty stage; returns the parts that change while playing, one per column
+function Add-ManiaStage($m) {
+    $keyZ = if ($m.Under) { 20 } else { 40 }   # notes are at 30
+    $up = @(); $down = @(); $light = @(); $flashN = @(); $flashL = @()
+    foreach ($c in $m.Cols) {
+        [void](Add-ManiaPart $null $c.X 0 $c.W 190 1 (New-Brush $c.Back))
+        if ($c.Line -gt 0) { [void](Add-ManiaPart $null ($c.X - $c.Line * 0.37) 0 ($c.Line * 0.74) 190 4 (New-Brush $m.LineC)) }
+        $sh = if ($c.Light -and $c.Light.Bmp) { Get-ManiaHeight $c.Light } else { 70 * $MU }
+        $fade = [Windows.Media.LinearGradientBrush]::new((New-Argb 0 $c.LightC), (New-Argb 120 $c.LightC), 90)
+        $e = Add-ManiaPart $c.Light $c.X ($m.LightY - $sh) $c.W $sh 5 $fade; if ($e) { $e.Opacity = 0 }; $light += , $e
+        foreach ($d in $false, $true) {
+            $img = if ($d) { $c.KeyD } else { $c.Key }
+            $kh = if ($img -and $img.Bmp) { Get-ManiaHeight $img } else { 67 * $MU }
+            $e = Add-ManiaPart $img $c.X (190 - $kh) $c.W $kh $keyZ (B $(if ($d) { '#8A7FA0' } else { '#4A4058' }))
+            if ($d) { if ($e) { $e.Visibility = 'Hidden' }; $down += , $e } else { $up += , $e }
+        }
+        foreach ($p in @(@{ I = $m.LightN; K = $c.NK }, @{ I = $m.LightL; K = $c.LK; Hold = $true })) {
+            $e = $null
+            if ($p.I -and $p.I.Bmp) { $w = $p.I.Bmp.PixelWidth * $p.I.Scale * 0.625 * $MU * $p.K; $h = (Get-ManiaHeight $p.I) * $p.K; $e = Add-ManiaPart $p.I ($c.X + $c.W / 2 - $w / 2) ($m.Hit - $h / 2) $w $h 50; $e.Opacity = 0 }
+            if ($p.Hold) { $flashL += , $e } else { $flashN += , $e }
+        }
+    }
+    $last = $m.Cols[$m.Cols.Count - 1]; if ($last.Line -gt 0) { [void](Add-ManiaPart $null ($last.X + $last.W) 0 ($last.Line * 0.74) 190 4 (New-Brush $m.LineC)) }
+    $hh = if ($m.Hint -and $m.Hint.Bmp) { $m.Hint.Bmp.PixelHeight * $m.Hint.Scale * 0.9 * $MU } else { 8 * $MU }
+    [void](Add-ManiaPart $m.Hint $m.L ($m.Hit - $hh / 2) $m.W $hh 10 (B '#80FFFFFF'))
+    if ($m.Judge) { [void](Add-ManiaPart $null $m.L ($m.Hit - 0.3) $m.W 0.6 11 (New-Brush $m.JudgeC)) }
+    foreach ($s in 'L', 'R') {
+        $img = $m["Side$s"]; if (-not $img -or -not $img.Bmp) { continue }
+        $w = $img.Bmp.PixelWidth * $img.Scale * 0.625 * $MU
+        [void](Add-ManiaPart $img $(if ($s -eq 'L') { $m.L - $w } else { $m.L + $m.W }) 0 $w 190 3)
+    }
+    if ($m.Bottom -and $m.Bottom.Bmp) { $w = $m.Bottom.Bmp.PixelWidth * $m.Bottom.Scale * 0.625 * $MU; $h = Get-ManiaHeight $m.Bottom; [void](Add-ManiaPart $m.Bottom (150 - $w / 2) (190 - $h) $w $h 60) }
+    @{ Up = $up; Down = $down; Light = $light; FlashN = $flashN; FlashL = $flashL }
+}
+
+# a note, or a hold note with -Hold: body, then tail and head on top
+function New-ManiaNote($m, [int]$col, [switch]$Hold) {
+    $c = $m.Cols[$col]; $stand = B $(switch ($c.T) { '1' { '#F2EEF6' } '2' { '#5DB7FF' } default { '#FFD34E' } })
+    $size = { param($i) if ($i -and $i.Bmp) { $i.Bmp.PixelHeight / $i.Bmp.PixelWidth * $m.NoteW } else { $m.NoteW * 0.4 } }
+    $n = @{ C = $col; Body = $null; Tail = $null }
+    $head = if ($Hold) { $c.Head } else { $c.Note }
+    if ($Hold) {
+        $n.Body = Add-ManiaPart $c.Body $c.X 0 $c.W 0 29 (B '#A0A79FB3')
+        $n.TailH = & $size $c.Tail
+        $n.Tail = Add-ManiaPart $c.Tail $c.X 0 $c.W $n.TailH 30 $stand
+        if ($n.Tail -and $m.FlipTail) { $n.Tail.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5); $n.Tail.RenderTransform = [Windows.Media.ScaleTransform]::new(1, -1) }
+    }
+    $n.HeadH = & $size $head
+    $n.Head = Add-ManiaPart $head $c.X 0 $c.W $n.HeadH 31 $stand
+    $n
+}
+
+# $y = bottom of the (head) note, $top = bottom of the tail; parts above the stage stay hidden
+function Move-ManiaNote($n, $y, $top) {
+    if ($n.Head) { [Windows.Controls.Canvas]::SetTop($n.Head, $y - $n.HeadH); $n.Head.Visibility = if ($y -gt 0) { 'Visible' } else { 'Hidden' } }
+    if ($n.Tail) { [Windows.Controls.Canvas]::SetTop($n.Tail, $top - $n.TailH); $n.Tail.Visibility = if ($top -gt 0) { 'Visible' } else { 'Hidden' } }
+    if ($n.Body) { $b0 = [math]::Max(0.0, $top - $n.TailH / 2); [Windows.Controls.Canvas]::SetTop($n.Body, $b0); $n.Body.Height = [math]::Max(0.0, $y - $n.HeadH / 2 - $b0) }   # ponytail: always stretched; NoteBodyStyle's repeat modes only show in osu!
+}
+
+# combo number centred on the stage, from the skin's score digits
+function Add-ManiaCombo($m, [int]$combo) {
+    $els = @(New-GScore "$combo" 0 $m.ComboY -k (0.625 * $MU) -imgs $m.Img)
+    $w = 0.0; foreach ($e in $els) { $w = [math]::Max($w, [Windows.Controls.Canvas]::GetLeft($e) + $(if ([double]::IsNaN($e.Width)) { $e.DesiredSize.Width } else { $e.Width })) }
+    foreach ($e in $els) { [Windows.Controls.Canvas]::SetLeft($e, [Windows.Controls.Canvas]::GetLeft($e) + 150 - $w / 2); [Windows.Controls.Canvas]::SetTop($e, $m.ComboY - $(if ([double]::IsNaN($e.Height)) { $e.DesiredSize.Height } else { $e.Height }) / 2) }
+    $els
+}
+
+function Add-ManiaBurst($m, $res) {
+    $img = $m.Hits["$res"]
+    if ($img) { if (-not $img.Bmp) { return }; $e = New-GEl $img (0.625 * $MU) 70 }
+    else {
+        $t = New-Text $(if ("$res" -eq '300g') { 'MAX' } elseif ("$res" -eq '0') { 'MISS' } else { "$res" }) 11 $(switch ("$res") { '300g' { '#FFE066' } '300' { '#FFC94D' } '200' { '#7CE38B' } '100' { '#5DB7FF' } '50' { '#B3A9C4' } default { '#FF6B81' } }) 'Bold'
+        $t.Width = 60; $t.Height = 15; $t.TextAlignment = 'Center'; $t.RenderTransformOrigin = [Windows.Point]::new(0.5, 0.5); $t.RenderTransform = [Windows.Media.ScaleTransform]::new(1, 1)
+        [Windows.Controls.Panel]::SetZIndex($t, 70); [void]$Preview.Children.Add($t); $e = $t
+    }
+    Move-GEl $e 150 $m.ScoreY; $e
+}
+
+# the still preview: notes, a hold note and a pressed column, arranged to show the selected element
+function Show-PvMania($sk) {
+    if ($sk -in 'comboburst-mania', 'mania-warningarrow') { Add-PvFit $sk 150 95 290 180; return }
+    $m = Get-ManiaAssets; $k = $m.K; $types = @($m.Cols | ForEach-Object { $_.T })
+    $s = Add-ManiaStage $m
+    $col = -1
+    if ($sk -match '^mania-(key|note)([12S])(\w?)$') {
+        $part = $Matches[3]; $col = [array]::IndexOf($types, $Matches[2].ToUpper())
+        if ($col -lt 0) { $t = Add-PvText "${k}K has no such`ncolumn. Try 5K or 7K." 6 6 9 '#FFFFFF'; $t.Background = B '#CC17141C'; [Windows.Controls.Panel]::SetZIndex($t, 80) }
+    }
+    $hold = if ($col -ge 0 -and $part -in 'H', 'L', 'T') { $col } else { [math]::Min(1.0, $k - 1) }
+    $press = if ($col -ge 0 -and $part -eq 'D') { $col } elseif ($sk -in 'mania-stage-light', 'lightingN', 'lightingL') { 0 } else { -1 }
+    $hp = $m.Hit
+    for ($i = 0; $i -lt $k; $i++) {
+        if ($i -eq $hold) { Move-ManiaNote (New-ManiaNote $m $i -Hold) ($hp * 0.78) ($hp * 0.4) }
+        else { foreach ($y in @((0.9, 0.3), (0.62, 0.12), (0.5, 0.2), (0.74, 0.35))[$i % 4]) { if ($i -ne $press) { Move-ManiaNote (New-ManiaNote $m $i) ($hp * $y) 0 } } }
+    }
+    if ($press -ge 0) {
+        if ($s.Up[$press]) { $s.Up[$press].Visibility = 'Hidden' }; if ($s.Down[$press]) { $s.Down[$press].Visibility = 'Visible' }; if ($s.Light[$press]) { $s.Light[$press].Opacity = 1 }
+        $fl = if ($sk -eq 'lightingL') { $s.FlashL } else { $s.FlashN }
+        if ($sk -like 'lighting*' -and $fl[$press]) { $fl[$press].Opacity = 1 }
+    }
+    if ($sk -match '^mania-hit(\w+)$') { [void](Add-ManiaBurst $m $Matches[1]) } elseif ($col -lt 0 -and $press -lt 0) { [void](Add-ManiaBurst $m '300g') }
+    [void](Add-ManiaCombo $m 127)
+}
+
+# ---------- osu!mania play mode ----------
+
+# osu!'s default keys: the home row from the middle out, space for the middle column; above 9K it plays itself
+function Get-ManiaPlayKeys([int]$k) {
+    if ($k -gt 9) { return @() }
+    $h = [int][math]::Floor($k / 2); $l = 'A', 'S', 'D', 'F'; $r = 'J', 'K', 'L', 'Oem1'
+    @(if ($h) { $l[(4 - $h)..3] }) + @(if ($k % 2) { 'Space' }) + @(if ($h) { $r[0..($h - 1)] })
+}
+
+function Start-ManiaGame {
+    Set-GPace $PaceSlider.Value
+    Stop-PreviewAnim; $Preview.Children.Clear(); $script:apScale = $null
+    $m = Get-ManiaAssets; $keys = @(Get-ManiaPlayKeys $m.K)
+    if (-not $m.Fx) { $m.Fx = @{ hit = (New-FxPool 'normal-hitnormal' 6); break = (New-FxPool 'combobreak' 1) } }
+    $g = @{ Mania = $m; Keys = $keys; Auto = -not $keys.Count; Sw = [Diagnostics.Stopwatch]::StartNew(); Rnd = [Random]::new(); LastStep = -100.0; NextT = $G_PREEMPT + 500
+        Notes = [Collections.Generic.List[object]]::new(); Free = [double[]]::new($m.K); Held = [bool[]]::new($m.K); HitAt = [double[]]::new($m.K); Mouse = -1
+        Burst = $null; BurstAt = 0.0; Combo = 0; ComboEls = @(); ComboShown = -1; Fx = $m.Fx; FxI = @{}; Status = $Status.Text; Tip = $PvBox.ToolTip }
+    for ($i = 0; $i -lt $m.K; $i++) { $g.HitAt[$i] = -1000 }
+    $g.Stage = Add-ManiaStage $m
+    $script:g = $g
+    $PvBox.ToolTip = $null; [void]$win.Focus()
+    $names = ($keys | ForEach-Object { if ($_ -eq 'Oem1') { ';' } else { $_ } }) -join ' '
+    $Status.Text = if ($g.Auto) { "Play mode: $($m.K)K plays itself here. Move the mouse out to stop." } else { "Play mode, $($m.K)K: press $names (or click a column) and hold the long notes. Move the mouse out to stop." }
+    [Windows.Media.CompositionTarget]::add_Rendering($script:gFrame)
+}
+
+function Set-ManiaResult($res, $now) {
+    $g = $script:g
+    if ($g.Burst) { $Preview.Children.Remove($g.Burst) }
+    $g.Burst = Add-ManiaBurst $g.Mania $res; $g.BurstAt = $now
+    if ("$res" -eq '0') { Break-GCombo } else { $g.Combo++ }
+}
+
+# osu!mania's timing windows at overall difficulty 5
+function Get-ManiaResult($dt) { $a = [math]::Abs($dt); if ($a -le 16) { '300g' } elseif ($a -le 49) { '300' } elseif ($a -le 82) { '200' } elseif ($a -le 112) { '100' } elseif ($a -le 136) { '50' } else { '0' } }
+
+function Press-Mania([int]$c) {
+    $g = $script:g; if ($g.Held[$c]) { return }
+    $g.Held[$c] = $true; $now = $g.Sw.Elapsed.TotalMilliseconds
+    Play-Fx 'hit'   # like osu!mania, a key always sounds
+    $n = $null; foreach ($x in $g.Notes) { if ($x.C -eq $c -and $x.State -eq 'wait') { $n = $x; break } }
+    if (-not $n) { return }
+    $dt = $now - $n.T; if ($dt -lt -173) { return }   # too early to count
+    $res = Get-ManiaResult $dt
+    if ($res -ne '0') { $g.HitAt[$c] = $now }
+    if ($n.End -and $res -ne '0') { $n.State = 'hold'; $n.Dt = [math]::Abs($dt); $g.Combo++; return }   # judged when you let go
+    $n.State = if ($res -eq '0') { 'miss' } else { 'gone' }
+    Set-ManiaResult $res $now
+}
+
+function Release-Mania([int]$c) {
+    $g = $script:g; if (-not $g.Held[$c]) { return }
+    $g.Held[$c] = $false; $now = $g.Sw.Elapsed.TotalMilliseconds
+    foreach ($n in $g.Notes) { if ($n.C -eq $c -and $n.State -eq 'hold') { Complete-ManiaHold $n $now; break } }
+}
+
+function Complete-ManiaHold($n, $now) {
+    $res = Get-ManiaResult ([math]::Max([double]$n.Dt, [math]::Abs($now - $n.End) / 1.5))   # letting go is judged more kindly
+    $n.State = if ($res -eq '0') { 'miss' } else { $script:g.HitAt[$n.C] = $now; 'gone' }
+    Set-ManiaResult $res $now
+}
+
+# one frame of mania play mode
+function Step-Mania {
+    $g = $script:g; $m = $g.Mania
+    $now = $g.Sw.Elapsed.TotalMilliseconds
+    if ($now - $g.LastStep -lt 15) { return }
+    $g.LastStep = $now
+    while ($now -ge $g.NextT - $G_PREEMPT) {
+        $t = $g.NextT; $free = @(0..($m.K - 1) | Where-Object { $g.Free[$_] -le $t })
+        $count = if ($m.K -ge 4 -and $g.Rnd.NextDouble() -lt 0.25) { 2 } else { 1 }
+        foreach ($c in @($free | Sort-Object { $g.Rnd.Next() } | Select-Object -First $count)) {
+            $hold = $g.Rnd.NextDouble() -lt 0.2
+            $n = New-ManiaNote $m $c -Hold:$hold
+            $n.T = $t; $n.End = if ($hold) { $t + $G_GAP * (1 + $g.Rnd.Next(2)) } else { $null }; $n.State = 'wait'; $n.Dt = 0.0
+            $g.Free[$c] = $(if ($hold) { $n.End } else { $t }) + $G_GAP * 0.45; $g.Notes.Add($n)
+        }
+        $g.NextT += $G_GAP * 0.5
+    }
+    if ($g.Auto) {
+        foreach ($n in @($g.Notes)) {
+            if ($n.State -eq 'wait' -and $now -ge $n.T) { $g.Held[$n.C] = $false; Press-Mania $n.C } elseif ($n.State -eq 'hold' -and $now -ge $n.End) { Release-Mania $n.C }
+        }
+    }
+    for ($i = $g.Notes.Count - 1; $i -ge 0; $i--) {
+        $n = $g.Notes[$i]
+        if ($n.State -eq 'wait' -and $now - $n.T -gt 136) { $n.State = 'miss'; Set-ManiaResult '0' $now }
+        elseif ($n.State -eq 'hold' -and $now - $n.End -gt 150) { Complete-ManiaHold $n $now }
+        $y = $m.Hit * (1 - ($n.T - $now) / $G_PREEMPT); $top = if ($n.End) { $m.Hit * (1 - ($n.End - $now) / $G_PREEMPT) } else { $y }
+        if ($n.State -eq 'hold') { $y = $m.Hit; $top = [math]::Min($top, $m.Hit) }
+        if ($n.State -eq 'gone' -or $top -gt 215) { foreach ($e in $n.Head, $n.Body, $n.Tail) { if ($e) { $Preview.Children.Remove($e) } }; $g.Notes.RemoveAt($i); continue }
+        if ($n.State -eq 'miss') { foreach ($e in $n.Head, $n.Body, $n.Tail) { if ($e) { $e.Opacity = 0.4 } } }
+        Move-ManiaNote $n $y $top
+    }
+    $holding = @{}; foreach ($n in $g.Notes) { if ($n.State -eq 'hold') { $holding[$n.C] = $true } }
+    for ($c = 0; $c -lt $m.K; $c++) {
+        if ($g.Auto -and -not $holding[$c] -and $now - $g.HitAt[$c] -gt 80) { $g.Held[$c] = $false }
+        $on = $g.Held[$c]; $s = $g.Stage
+        if ($s.Up[$c]) { $s.Up[$c].Visibility = if ($on) { 'Hidden' } else { 'Visible' } }
+        if ($s.Down[$c]) { $s.Down[$c].Visibility = if ($on) { 'Visible' } else { 'Hidden' } }
+        if ($s.Light[$c]) { $s.Light[$c].Opacity = if ($on) { 1 } else { [math]::Max(0.0, $s.Light[$c].Opacity - 0.12) } }
+        if ($s.FlashN[$c]) { $s.FlashN[$c].Opacity = if ($holding[$c]) { 0 } else { [math]::Max(0.0, 1 - ($now - $g.HitAt[$c]) / 160) } }
+        if ($s.FlashL[$c]) { $s.FlashL[$c].Opacity = if ($holding[$c]) { 1 } else { 0 } }
+    }
+    if ($g.Burst) {
+        $age = $now - $g.BurstAt
+        if ($age -gt 500) { $Preview.Children.Remove($g.Burst); $g.Burst = $null }
+        else { Set-GScale $g.Burst $(if ($age -lt 80) { 0.8 + 0.2 * $age / 80 } else { 1 }); $g.Burst.Opacity = if ($age -gt 350) { 1 - ($age - 350) / 150 } else { 1 } }
+    }
+    if ($g.ComboShown -ne $g.Combo) {
+        foreach ($e in $g.ComboEls) { $Preview.Children.Remove($e) }
+        $g.ComboShown = $g.Combo; $g.ComboEls = @(if ($g.Combo) { Add-ManiaCombo $m $g.Combo })
+    }
+}
+
+# the column under the mouse, or -1
+function Get-ManiaMouseColumn { $x = [Windows.Input.Mouse]::GetPosition($Preview).X; $cols = $script:g.Mania.Cols; for ($i = 0; $i -lt $cols.Count; $i++) { if ($x -ge $cols[$i].X -and $x -lt $cols[$i].X + $cols[$i].W) { return $i } }; -1 }
+
 # redraws the preview for what you're looking at: the selected group (and element); the approach circle animates only while the window is active
 function Update-Preview {
     if ($script:g) { return }   # play mode owns the preview while the mouse is over it
@@ -2158,6 +2934,7 @@ function Update-Preview {
             for ($n = 0; $n -lt 4; $n++) { Add-PvFit $js[$n] (40 + $n * 73) 95 68 90 0.6 }
         }
         'Numbers' { Show-PvNumbers }
+        'Mania' { Show-PvMania $sk }
         'Interface' {
             if (-not $sk -or $sk -like 'scorebar-*' -or $sk -like 'inputoverlay-*') { Show-PvHud }
             else { Add-PvFit $sk 150 95 290 180 }
@@ -2228,7 +3005,7 @@ function Save-OverBase {
     $zip = Join-Path $bk ("{0} {1:yyyyMMdd-HHmmss}.zip" -f ($name -replace '[\\/:*?"<>|]', '_'), (Get-Date))
     [IO.Compression.ZipFile]::CreateFromDirectory($script:baseDir, $zip)
     Build-Skin $script:baseDir -InPlace
-    $script:over.Clear(); Set-Base $script:baseDir
+    $script:over.Clear(); $script:maniaFrom = $null; Set-Base $script:baseDir
     $Status.Text = "Updated '$name' (backup: backups\$([IO.Path]::GetFileName($zip))). In osu!, re-select the skin to reload it."
 }
 
@@ -2405,7 +3182,7 @@ function Select-SkinsFolder($start) {
     $d = [Windows.Forms.FolderBrowserDialog]::new(); $d.Description = 'Choose your osu! Skins folder (the one that holds a folder per skin)'
     if ($start) { $d.SelectedPath = $start }
     if ($d.ShowDialog() -ne 'OK') { return $null }
-    Set-Content -LiteralPath $settingsFile -Value $d.SelectedPath -Encoding UTF8
+    Save-Settings $d.SelectedPath (Test-AutoUpdate)
     $d.SelectedPath
 }
 
@@ -2415,8 +3192,56 @@ function Switch-SkinsFolder {
             'Skins folder', 'OKCancel', 'Warning') -ne 'OK') { return }
     $new = Select-SkinsFolder $script:skinsRoot
     if (-not $new -or $new -eq $script:skinsRoot) { return }
-    Start-Process powershell -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:self`""
+    Restart-App
+}
+
+function Restart-App {
+    Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', "`"$script:self`""
     $win.Close()
+}
+
+# ---------- updates (UI) ----------
+
+# what the update box says, and its button: a label and what a click does
+function Show-Update($text, $button, $do) {
+    $UpdText.Text = $text; $script:updDo = $do
+    $UpdGo.Content = $button; $UpdGo.Visibility = if ($button) { 'Visible' } else { 'Collapsed' }
+}
+
+# looks for an update in the background; -Install also installs it
+function Start-Update([switch]$Install) {
+    if ($script:upd) { return }
+    Show-Update $(if ($Install) { 'Getting the newest version from GitHub...' } else { 'Checking GitHub...' })
+    $sync = [hashtable]::Synchronized(@{ Swapping = $false })
+    $code = ('Get-Web', 'Get-BlobSha', 'Set-LineEnds', 'Test-SameFile', 'Find-Update', 'Install-Update' | ForEach-Object { "function $_ {`n$((Get-Item "function:$_").Definition)`n}" }) -join "`n"
+    $code = "param(`$dir, `$api, `$raw, `$install, `$sync)`n`$ErrorActionPreference = 'Stop'`n$code`n`$u = Find-Update `$dir `$api; `$u.Installed = `$false; if (`$install -and `$u.Files.Count) { Install-Update `$dir `$raw `$u `$sync; `$u.Installed = `$true }; `$u"
+    $ps = [powershell]::Create(); [void]$ps.AddScript($code).AddArgument($PSScriptRoot).AddArgument($UPDATE_API).AddArgument($UPDATE_RAW).AddArgument([bool]$Install).AddArgument($sync)
+    $script:upd = @{ PS = $ps; H = $ps.BeginInvoke(); Sync = $sync }
+    $updTimer.Start()
+}
+
+function Watch-Update {
+    $p = $script:upd; if (-not $p.H.IsCompleted) { return }
+    $updTimer.Stop(); $script:upd = $null
+    try { $u = @($p.PS.EndInvoke($p.H))[0]; if ($p.PS.HadErrors -and -not $u) { throw $p.PS.Streams.Error[0].Exception } }
+    catch {
+        $e = $_.Exception.GetBaseException(); $msg = $e.Message
+        if ($e.Response -and [int]$e.Response.StatusCode -in 403, 429) { $msg = 'GitHub allows only so many checks an hour. Try again later.' } elseif ($e -is [Net.WebException]) { $msg = "Can't reach GitHub. $msg" }
+        Show-Update $msg 'Try again' { Start-Update }; return
+    } finally { $p.PS.Dispose() }
+    $what = "$($u.Date): $($u.What)"
+    if ($u.Installed) {
+        Show-Update "Updated to the version of $what`n`nRestart skin studio to use it. The old version is in the backups folder." 'Restart now' { Invoke-UpdateRestart }
+        $UpdLabel.Text = 'Restart to update'; $UpdBtn.Background = B '#FF66AB'; $Status.Text = 'Skin studio was updated. Restart it when you are ready: your work is not interrupted.'
+        $script:updReady = $true
+    } elseif (-not $u.Files.Count) { Show-Update "You have the newest version.`n$what" }
+    elseif ($script:isGit) { Show-Update "GitHub has a different version ($what).`n`nThis folder is a Git copy, so skin studio won't overwrite your code. Use git pull instead." }
+    else { Show-Update "A new version is available.`n$what" 'Install update' { Start-Update -Install } }
+}
+
+function Invoke-UpdateRestart {
+    if (($script:over.Count -or $script:maniaFrom) -and [Windows.MessageBox]::Show($win, 'Restarting now loses the changes you have not saved as a skin. Continue?', 'Restart skin studio', 'OKCancel', 'Warning') -ne 'OK') { return }
+    Restart-App
 }
 
 try {
@@ -2424,9 +3249,9 @@ try {
     $win = [Windows.Markup.XamlReader]::Parse($xaml)
     try { [void][Px]::SetCurrentProcessExplicitAppUserModelID('FirdausYudha.OsuSkinStudio') } catch {}   # must run before the window appears
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
-    if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([uri]$iconFile) }
+    if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([IO.MemoryStream]::new([IO.File]::ReadAllBytes($iconFile)), 'None', 'OnLoad') }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'BrowserBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'UpdBtn', 'UpdLabel', 'UpdPopup', 'UpdText', 'UpdGo', 'UpdAuto', 'BrowserBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -2529,6 +3354,13 @@ try {
     $ResetBtn.Add_Click({ Reset-Selected })
     $HideHp.Add_Click({ Hide-HpBar })
     $BrowserBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Beatmap-Browser' })
+    $script:upd = $null; $script:updDo = $null; $script:updReady = $false; $script:isGit = Test-Path -LiteralPath (Join-Path $PSScriptRoot '.git')
+    $updTimer = [Windows.Threading.DispatcherTimer]::new(); $updTimer.Interval = [TimeSpan]::FromMilliseconds(200); $updTimer.Add_Tick({ Watch-Update })
+    $UpdAuto.IsChecked = (Test-AutoUpdate) -and -not $script:isGit; $UpdAuto.IsEnabled = -not $script:isGit
+    $UpdAuto.Add_Click({ try { Set-AutoUpdate ([bool]$UpdAuto.IsChecked) } catch { $Status.Text = "Couldn't save that: $($_.Exception.Message)" } })
+    $UpdGo.Add_Click({ & $script:updDo })
+    $UpdBtn.Add_Click({ $UpdPopup.IsOpen = $true; if (-not $script:updReady) { Start-Update } })
+    $win.Add_ContentRendered({ if ($UpdAuto.IsChecked) { Start-Update -Install } })   # in the background, after the window is up
     $ModuleBtn.Add_Click({ Start-Process 'https://github.com/FirdausYudha/Osu-Skin-Studio/blob/main/docs/MODULE.md' })
     $script:soundCopies = @{}
     # play mode: runs only while the mouse is over the preview; stops when it leaves or you switch to another window (osu!)
@@ -2571,14 +3403,19 @@ try {
             if ($e.Key -eq 'B' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Switch-Sidebar; return }
             # Z / X tap like in game, unless you're typing somewhere
             $typing = [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.TextBox] -or [Windows.Input.Keyboard]::FocusedElement -is [Windows.Controls.PasswordBox]
+            if ($script:g -and $script:g.Mania) {
+                $c = [array]::IndexOf($script:g.Keys, "$($e.Key)")
+                if ($c -ge 0) { $e.Handled = $true; if (-not $e.IsRepeat) { Press-Mania $c } }
+                return
+            }
             if (($e.Key -eq 'Z' -or $e.Key -eq 'X') -and -not $e.IsRepeat -and -not $typing) {
                 $e.Handled = $true
                 if ($script:g) { Press-Game "$($e.Key)" } else { Invoke-PreviewHit }
             }
         })
-    $win.Add_KeyUp({ param($s, $e) if ($e.Key -eq 'Z' -or $e.Key -eq 'X') { Release-Game "$($e.Key)" } })
+    $win.Add_KeyUp({ param($s, $e) if ($script:g -and $script:g.Mania) { $c = [array]::IndexOf($script:g.Keys, "$($e.Key)"); if ($c -ge 0) { $e.Handled = $true; Release-Mania $c } } elseif ($e.Key -eq 'Z' -or $e.Key -eq 'X') { Release-Game "$($e.Key)" } })
     $win.Add_SourceInitialized({ try { [Px]::DarkTitle([Windows.Interop.WindowInteropHelper]::new($win).Handle, 0x001C1417) } catch {} })
-    $win.Add_Closed({ Stop-Game; if ($script:gAssets) { foreach ($pool in $script:gAssets.Fx.Values) { foreach ($p in $pool) { $p.Dispose() } } }; $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
+    $win.Add_Closed({ if ($script:upd) { $n = 0; while ($script:upd.Sync.Swapping -and $n++ -lt 100) { Start-Sleep -Milliseconds 50 } }; Stop-Game; Clear-ManiaFx; if ($script:gAssets) { foreach ($pool in $script:gAssets.Fx.Values) { foreach ($p in $pool) { $p.Dispose() } } }; $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
 
     Show-IniForm
     $blank.IsChecked = $true   # triggers Set-Base with the template
