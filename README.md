@@ -17,6 +17,7 @@ Also check out [osu! beatmap browser](https://github.com/FirdausYudha/Osu-Beatma
 - Over 200 elements in 10 groups, for osu! and **osu!mania**. Sounds cover every osu!stable sound on the osu! wiki: hitsounds, taiko and nightcore, game sounds (fail, combobreak, countdown...) and menu sounds (clicks, hovers, pause menu, multiplayer). Every sound has a play button.
 - **Tap the preview** (or press Z / X) to hear your hitsound as if you hit a circle. Hold Ctrl for clap, Shift for finish, Alt for whistle.
 - The skin list on the left can be resized (drag the gap next to it) or hidden with the menu button or **Ctrl+B**, to give the elements more room.
+- **New skins show up by themselves** when you come back to the window, for example after importing one in osu!. The refresh button next to **Folder** (F5) does it right away and also re-reads the skins you already had. Your unsaved work stays.
 - **Delete a skin** with the bin button next to its name in the list. It asks first and moves the folder to the Recycle Bin. Parts you already took from it stay in your new skin.
 - **Select several elements:** Ctrl+click adds or removes one, Shift+click adds a range. None, Use, Import, Reset and the Designer recolor then change all of them at once (Use takes each one the skin has). Works across groups and in search results.
 - The preview and selected-element panel on the right can be resized too: drag the gap to its left.

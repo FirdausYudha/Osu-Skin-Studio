@@ -1084,6 +1084,9 @@ $xaml = @'
        <Button x:Name="SkinsDirBtn" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="8,3" FontSize="11">
         <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Icon}" Text="&#xE8B7;" FontSize="11"/><TextBlock Text="Folder"/></StackPanel>
        </Button>
+       <Button x:Name="SkinsRefresh" DockPanel.Dock="Right" Style="{StaticResource Ghost}" Padding="8,3" Margin="0,0,4,0" ToolTip="Look for new and removed skins (F5). This also happens by itself when you come back to this window." AutomationProperties.Name="Refresh skins">
+        <TextBlock Style="{StaticResource Icon}" Text="&#xE72C;" FontSize="11" Margin="0"/>
+       </Button>
        <TextBlock x:Name="SkinCount" Text="YOUR SKINS" Style="{StaticResource Label}" Margin="6,0,0,0" VerticalAlignment="Center"/>
       </DockPanel>
       <Grid Margin="2,0,2,8">
@@ -2992,6 +2995,7 @@ function Save-NewSkin {
     $Status.Text = 'Saving...'; Flush-UI
     Set-Ini 'General' 'Name' $name; Update-IniForm
     Build-Skin $target
+    Update-SkinList
     $Status.Text = "Saved '$name' to your Skins folder. Pick it in osu! options (restart osu! if it doesn't show)."
 }
 
@@ -3033,6 +3037,60 @@ function Remove-Skin($rb) {
     $SkinList.Children.Remove($rb); $SkinCount.Text = "YOUR SKINS ($($script:skinDirs.Count))"
     if ($isBase) { $blank.IsChecked = $true } else { Update-All }
     $Status.Text = "Moved '$name' to the Recycle Bin."
+}
+
+# one line in the skin list: the name and a delete button
+function New-SkinItem($d) {
+    $rb = [Windows.Controls.RadioButton]::new(); $rb.Style = $win.Resources['SkinItem']; $rb.GroupName = 'base'
+    $t = [Windows.Controls.TextBlock]::new(); $t.Text = $d.Name; $t.TextTrimming = 'CharacterEllipsis'   # colour inherits from the item
+    $bin = [Windows.Controls.Button]::new(); $bin.Style = $win.Resources['SkinBin']; $bin.Content = [string][char]0xE74D; $bin.Tag = $rb
+    $bin.ToolTip = 'Delete this skin (moves it to the Recycle Bin)'; [Windows.Automation.AutomationProperties]::SetName($bin, "Delete $($d.Name)")
+    $bin.Margin = [Windows.Thickness]::new(6, -2, -8, -2); $t.VerticalAlignment = 'Center'
+    $bin.Add_Click({ param($s) Remove-Skin $s.Tag })
+    $dp = [Windows.Controls.DockPanel]::new(); [Windows.Controls.DockPanel]::SetDock($bin, 'Right')
+    [void]$dp.Children.Add($bin); [void]$dp.Children.Add($t)
+    $rb.Content = $dp; $rb.ToolTip = $d.Name; $rb.Tag = $d.FullName
+    $rb.Add_Checked({ param($s) Set-Base $s.Tag })
+    $rb
+}
+
+function Set-SkinFilter {
+    $q = $SkinSearch.Text.Trim()
+    foreach ($rb in $SkinList.Children) { $rb.Visibility = if (-not $q -or $rb.ToolTip -like "*$q*") { 'Visible' } else { 'Collapsed' } }
+}
+
+# Windows stamps the folder whenever a skin is added, renamed or removed, so checking for news costs nothing
+function Test-SkinsChanged { [IO.Directory]::Exists($script:skinsRoot) -and [IO.Directory]::GetLastWriteTimeUtc($script:skinsRoot) -ne $script:skinsSeen }
+
+# matches the list to the Skins folder and keeps your work; -Reload also re-reads the skins that were already there
+function Update-SkinList([switch]$Reload) {
+    if (-not [IO.Directory]::Exists($script:skinsRoot)) { $Status.Text = "Can't find the Skins folder: $($script:skinsRoot)"; return }
+    $first = $null -eq $script:skinsSeen
+    $script:skinsSeen = [IO.Directory]::GetLastWriteTimeUtc($script:skinsRoot)   # before reading: a skin that arrives meanwhile is found next time
+    $now = @(Get-ChildItem -LiteralPath $script:skinsRoot -Directory | Sort-Object Name)
+    $gone = @($SkinList.Children | Where-Object { $now.FullName -notcontains $_.Tag })
+    foreach ($rb in $gone) { $SkinList.Children.Remove($rb) }
+    $added = @()
+    for ($i = 0; $i -lt $now.Count; $i++) {
+        if ($i -lt $SkinList.Children.Count -and $SkinList.Children[$i].Tag -eq $now[$i].FullName) { continue }
+        $SkinList.Children.Insert($i, (New-SkinItem $now[$i])); $added += $now[$i].Name
+    }
+    $script:skinDirs = $now; $SkinCount.Text = "YOUR SKINS ($($now.Count))"; Set-SkinFilter
+    if ($first -or -not ($added.Count -or $gone.Count -or $Reload)) { return }
+    # parts taken from a skin that is gone have no files left to copy
+    $lost = @($script:over.Keys | Where-Object { @($script:over[$_].Files | Where-Object { -not [IO.File]::Exists($_) }).Count })
+    foreach ($k in $lost) { [void]$script:over.Remove($k) }
+    foreach ($s in $script:insta, $script:ownAp) { if ($s) { foreach ($v in $s.Over.Values) { if ($v.Was -and @($v.Was.Files | Where-Object { -not [IO.File]::Exists($_) }).Count) { $v.Was = $null } } } }
+    Stop-Game; $script:maniaInis = @{}; $script:mPics = @{}; foreach ($a in $script:gAssets, $script:mAssets) { if ($a) { $a.Sig = '' } }   # the previews load their pictures again
+    $noBase = $script:baseDir -and $now.FullName -notcontains $script:baseDir
+    if ($noBase) { $blank.IsChecked = $true } else { Update-All }
+    $say = @(
+        if ($added.Count -eq 1) { "New skin: $($added[0])." } elseif ($added.Count) { "$($added.Count) new skins." }
+        if ($gone.Count) { "$($gone.Count) skin(s) no longer in the folder." }
+        if ($noBase) { 'The skin you were editing is gone, so skin studio switched to Blank.' }
+        if ($lost.Count) { "$($lost.Count) part(s) you took from a removed skin went back to the base skin." }
+    )
+    $Status.Text = if ($say.Count) { $say -join ' ' } else { "No new skins. You have $($now.Count)." }
 }
 
 function Export-Osk {
@@ -3251,7 +3309,7 @@ try {
     $iconFile = Join-Path $PSScriptRoot 'assets\icon.png'   # title bar and taskbar icon
     if ([IO.File]::Exists($iconFile)) { $win.Icon = [Windows.Media.Imaging.BitmapFrame]::Create([IO.MemoryStream]::new([IO.File]::ReadAllBytes($iconFile)), 'None', 'OnLoad') }
     foreach ($n in 'TabPanel', 'SkinList', 'ElementsPanel', 'CatPanel', 'ElemList', 'IniPanel', 'IniForm', 'DesignPanel', 'SelTitle', 'ImportBtn', 'ResetBtn', 'CandList',
-        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'UpdBtn', 'UpdLabel', 'UpdPopup', 'UpdText', 'UpdGo', 'UpdAuto', 'BrowserBtn', 'SkinsDirBtn', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
+        'Status', 'NewName', 'SaveNew', 'Overwrite', 'ExportOsk', 'CurPrev', 'CurFill', 'CurBorder', 'CurSize', 'CurGlow', 'TrailMatch', 'TrailNone', 'TrailKeep', 'CurGo', 'HcInstafade', 'HcOwnAp', 'HideHp', 'ModuleBtn', 'UpdBtn', 'UpdLabel', 'UpdPopup', 'UpdText', 'UpdGo', 'UpdAuto', 'BrowserBtn', 'SkinsDirBtn', 'SkinsRefresh', 'StopSnd', 'ZoomOut', 'ZoomReset', 'ZoomIn', 'PvBox', 'PvGrip', 'PaceSlider', 'PaceText', 'LeftCol', 'LeftGap', 'LeftSplit', 'LeftPanel', 'SideBtn', 'RightCol', 'RightSplit', 'ElemSearch', 'CandSearch',
         'HcPrev', 'HcRing', 'HcApproach', 'HcWidth', 'HcGo', 'NumPrev', 'NumFont', 'NumFill', 'NumOutline', 'NumDefault', 'NumScore', 'NumGo',
         'TintTarget', 'TintPrev', 'TintColor', 'TintStrength', 'TintGo', 'Preview',
         'AiLocal', 'AiClaude', 'AiUrlRow', 'AiUrl', 'AiKeyRow', 'AiKey', 'AiRefresh', 'AiModel', 'AiModels', 'AiPrompt', 'AiGo',
@@ -3266,7 +3324,7 @@ try {
 
     $script:skinsRoot = Find-SkinsRoot
     if (-not $script:skinsRoot) { return }
-    $script:skinDirs = @(Get-ChildItem -LiteralPath $script:skinsRoot -Directory | Sort-Object Name)
+    $script:skinDirs = @(); $script:skinsSeen = $null
     $script:self = $PSCommandPath
     $SkinsDirBtn.ToolTip = "Skins folder: $($script:skinsRoot)`nClick to choose another one (e.g. osu! installed somewhere else)."
     $SkinsDirBtn.Add_Click({ Switch-SkinsFolder })
@@ -3304,26 +3362,9 @@ try {
         [void]$StartList.Children.Add($rb)
         if ($o.Tag) { $starter = $rb } else { $blank = $rb }
     }
-    foreach ($d in $script:skinDirs) {
-        $rb = [Windows.Controls.RadioButton]::new(); $rb.Style = $win.Resources['SkinItem']; $rb.GroupName = 'base'
-        $t = [Windows.Controls.TextBlock]::new(); $t.Text = $d.Name; $t.TextTrimming = 'CharacterEllipsis'   # colour inherits from the item
-        $bin = [Windows.Controls.Button]::new(); $bin.Style = $win.Resources['SkinBin']; $bin.Content = [string][char]0xE74D; $bin.Tag = $rb
-        $bin.ToolTip = 'Delete this skin (moves it to the Recycle Bin)'; [Windows.Automation.AutomationProperties]::SetName($bin, "Delete $($d.Name)")
-        $bin.Margin = [Windows.Thickness]::new(6, -2, -8, -2); $t.VerticalAlignment = 'Center'
-        $bin.Add_Click({ param($s) Remove-Skin $s.Tag })
-        $dp = [Windows.Controls.DockPanel]::new(); [Windows.Controls.DockPanel]::SetDock($bin, 'Right')
-        [void]$dp.Children.Add($bin); [void]$dp.Children.Add($t)
-        $rb.Content = $dp; $rb.ToolTip = $d.Name; $rb.Tag = $d.FullName
-        [void]$SkinList.Children.Add($rb)
-    }
-    $SkinCount.Text = "YOUR SKINS ($($script:skinDirs.Count))"
-    foreach ($rb in @($StartList.Children) + @($SkinList.Children)) {
-        $rb.Add_Checked({ param($s) if ($s.Tag -eq 'starter') { Use-StarterTemplate } else { Set-Base $(if ($s.Tag) { $s.Tag } else { $null }) } })
-    }
-    $SkinSearch.Add_TextChanged({
-            $q = $SkinSearch.Text.Trim()
-            foreach ($rb in $SkinList.Children) { $rb.Visibility = if (-not $q -or $rb.ToolTip -like "*$q*") { 'Visible' } else { 'Collapsed' } }
-        })
+    $starter.Add_Checked({ Use-StarterTemplate }); $blank.Add_Checked({ Set-Base $null })
+    $SkinSearch.Add_TextChanged({ Set-SkinFilter })
+    $SkinsRefresh.Add_Click({ Update-SkinList -Reload })
 
     foreach ($s in $CurFill, $CurBorder, $HcRing, $HcApproach, $NumFill, $NumOutline, $TintColor) {
         Set-Swatch $s $s.Tag
@@ -3392,13 +3433,14 @@ try {
     $SaveNew.Add_Click({ Save-NewSkin })
     $Overwrite.Add_Click({ Save-OverBase })
     $ExportOsk.Add_Click({ Export-Osk })
-    $win.Add_Activated({ Start-PreviewAnim })
+    $win.Add_Activated({ Start-PreviewAnim; if (Test-SkinsChanged) { Update-SkinList } })   # back from osu! or Explorer: pick up new skins
     $win.Add_Deactivated({ Stop-Game; Stop-PreviewAnim })   # nothing runs while you're in osu!, so it costs nothing in the background
     $AiModels.Add_SelectionChanged({ if ($AiModels.SelectedItem) { $AiModel.Text = $AiModels.SelectedItem; $AiModels.Visibility = 'Collapsed' } })
     $win.Add_KeyDown({
             param($s, $e)
             if ($e.Key -eq 'S' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Save-NewSkin; return }
             if ($e.Key -eq 'Escape') { Stop-Sound; return }
+            if ($e.Key -eq 'F5') { $e.Handled = $true; Update-SkinList -Reload; return }
             if ($e.Key -eq 'F' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; [void]$ElemSearch.Focus(); $ElemSearch.SelectAll(); return }
             if ($e.Key -eq 'B' -and [Windows.Input.Keyboard]::Modifiers -eq 'Control') { $e.Handled = $true; Switch-Sidebar; return }
             # Z / X tap like in game, unless you're typing somewhere
@@ -3418,6 +3460,7 @@ try {
     $win.Add_Closed({ if ($script:upd) { $n = 0; while ($script:upd.Sync.Swapping -and $n++ -lt 100) { Start-Sleep -Milliseconds 50 } }; Stop-Game; Clear-ManiaFx; if ($script:gAssets) { foreach ($pool in $script:gAssets.Fx.Values) { foreach ($p in $pool) { $p.Dispose() } } }; $player.Dispose(); Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue })
 
     Show-IniForm
+    Update-SkinList
     $blank.IsChecked = $true   # triggers Set-Base with the template
     [void]$win.ShowDialog()
 } catch {
